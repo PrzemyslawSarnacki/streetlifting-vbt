@@ -1,0 +1,45 @@
+# Flutter/Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# IntelliJ / Android Studio
+*.iml
+.idea/
+*.ipr
+*.iws
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+
+# Android
+android/.gradle/
+android/local.properties
+android/key.properties
+*.jks
+
+# iOS
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/ephemeral/
+ios/Podfile.lock
+ios/Runner.xcworkspace/xcuserdata/
+
+# Coverage
+coverage/
+
+# Local model weights / large media are never committed
+assets/models/*.tflite
+assets/models/*.onnx
+assets/models/*.task
+
+# Local only: personal training videos and a third-party checkout with its own history
+/examples/
+/KineticAI/

@@ -1,0 +1,108 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Capture. CAMERA is required for the record screen; RECORD_AUDIO is only
+         requested at runtime when audio capture is enabled (off by default), but
+         it is declared so a CAPTURE_AUDIO build works without a second manifest
+         change. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!--
+         Offline-first, enforced rather than promised.
+
+         The FFmpeg and video_player plugins declare INTERNET and
+         ACCESS_NETWORK_STATE so their libraries *can* stream from a URL. LiftJudge
+         only ever reads and writes local files, so those permissions are removed
+         at manifest-merge time. Stripping them turns "your videos never leave the
+         device" from a policy into something the operating system guarantees: the
+         process cannot open a socket even if a dependency tried.
+
+         WAKE_LOCK and FOREGROUND_SERVICE are deliberately kept — they are what
+         stops the OS from killing a multi-minute frame-extraction run.
+    -->
+    <uses-permission
+        android:name="android.permission.INTERNET"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+
+    <!--
+         Removed because nothing in this app uses them.
+
+         * The gallery import goes through the system photo picker (SAF), which needs
+           no storage permission at all.
+         * Every file LiftJudge reads or writes lives in the app's own private
+           directory, so `WRITE_EXTERNAL_STORAGE` (a no-op above API 28 anyway) and
+           `READ_EXTERNAL_STORAGE` grant access we never ask for.
+         * `RECEIVE_BOOT_COMPLETED` is declared by ffmpeg-kit for its optional
+           background-job mode, which this app does not use: exports run in the
+           foreground with a `FOREGROUND_SERVICE`.
+
+         Keeping them would put four scary-sounding rows in the store listing for
+         zero function. `READ_PHONE_STATE` is left in place: ffmpeg-kit declares it,
+         and unlike the others it is not obviously unused, so removing it risks a
+         crash during export on some devices for a permission that never leaves the
+         handset.
+    -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED"
+        tools:node="remove" />
+
+    <!-- The camera is optional: a device without one can still import videos and
+         review them. Declaring it `required="false"` keeps the app installable
+         on tablets/Chromebooks, matching the "import instead" fallback in the
+         record screen. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
+    <application
+        android:label="LiftJudge"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Specifies an Android theme to apply to this Activity as soon as
+                 the Android process has started. This theme is visible to the user
+                 while the Flutter UI initializes. After that, this theme continues
+                 to determine the Window background behind the Flutter UI. -->
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <!-- Don't delete the meta-data below.
+             This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <!-- Required to query activities that can process text, see:
+         https://developer.android.com/training/package-visibility and
+         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
+
+         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+    </queries>
+</manifest>

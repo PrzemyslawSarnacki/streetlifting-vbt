@@ -1,0 +1,4 @@
+# Placeholder for on-device model files added in later phases:
+#   plate_detector.tflite  - custom barbell plate detection model
+#   pose_landmarker.task   - optional MediaPipe pose landmarker bundle
+# Binary weights are intentionally gitignored (see .gitignore).
