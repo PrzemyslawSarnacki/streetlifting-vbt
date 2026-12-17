@@ -194,16 +194,19 @@ tuning is per-exercise data.
 ```mermaid
 flowchart TD
   A[FFmpeg: decode + fps filter] --> B[ML Kit BlazePose]
-  A --> C[Colour plate detector]
-  B --> D[Landmark strategy]
-  C --> E[Hybrid tracker]
-  D --> E
-  E --> F[Signal samples<br/>short-edge -> metres, up-positive]
-  F --> G[Split into runs<br/>source change / time gap]
-  G --> H[Smoothing + central-difference velocity]
+  A --> C[Rim detector<br/>every round object, any colour]
+  A --> M[Camera motion<br/>block matching]
+  B --> S[Body side selector<br/>visible arm and leg only]
+  C --> T[Plate track<br/>best moving path over the whole clip]
+  M --> T
+  T --> P[Perspective fit<br/>size vs height -> scale, camera tilt]
+  P --> F[Signal samples<br/>metres, up-positive]
+  S --> F
+  F --> H[Robust local fit<br/>position + velocity]
   H --> I[Hysteresis segmenter]
   I --> J[Metrics calculator]
-  B --> K[Depth judge<br/>at turnaround]
+  S --> K[Rep judge<br/>depth, lockout, steady ascent]
+  I --> K
   J --> L[AnalysisResult]
   K --> L
 ```
@@ -227,20 +230,23 @@ overestimate vertical motion by the aspect ratio. `FrameGeometry` converts to a
 Image y grows downwards; the sign is flipped exactly once, when a sample is created,
 so no algorithm below has to remember which way is up.
 
-### Why plate detection falls back instead of blending
+### How the plate is found
 
-A plate is a known physical object (450 mm) and therefore the best possible scale
-reference. A body landmark is an estimate. Three problems make naive switching wrong:
+`CirclePlateDetector` votes for circle centres along image gradients, so a black rubber plate
+on a dark floor is found as readily as a red bumper. It reports every round object it sees.
 
-1. **False locks** — a red exit sign is a saturated blob. The detector requires
-   consecutive consistent radii *and* proximity to the athlete, because a fixture
-   does not move with the lifter.
-2. **Mid-rep occlusion** — the torso crosses the plate at the bottom of a squat.
-   Drops are tolerated for a few frames so a hole is not punched exactly where the
-   turnaround is measured.
-3. **Offset jumps** — the two points have different baselines. Every sample carries
-   its `TrackedPointSource`, and the signal splits into runs on change, so a rep
-   spanning a switch is discarded rather than reported with a fabricated velocity.
+Which one is the load is decided by `PlateTrackBuilder` with the whole clip in view: dynamic
+programming finds the path that is best supported by rims, moves plausibly, and travels up
+and down. Circles that stay in one place are discounted as scenery. A second pass uses the
+plate's size, now known, to bridge frames where it is half hidden.
+
+The apparent size at each height gives the camera tilt (`PlatePerspective`). With a phone on
+the floor a plate grows and shrinks by a quarter during a squat; a single scale would be
+wrong by that much.
+
+When the plate leaves the picture, the reps it missed are measured from the body instead and
+flagged in `AnalysisResult.warnings`. Each rep still has exactly one source, because the two
+points have different baselines and switching mid-rep invents a velocity.
 
 ### Why two phases
 
@@ -300,8 +306,19 @@ independent of the velocity tracking, which is why a clip can honestly report
 
 | Movement | Rule | Measurement |
 |---|---|---|
-| Squat | `hipCreaseBelowKnee` | hip midpoint vs knee midpoint, 10 mm in the athlete's favour |
-| Dip | `upperArmBelowElbow` | shoulder midpoint vs elbow midpoint, threshold set by `DipDepthStandard` |
+| Squat | `hipCreaseBelowKnee` | visible hip vs visible knee |
+| Dip | `upperArmBelowElbow` | visible shoulder vs visible elbow, threshold set by `DipDepthStandard` |
+
+`RepJudge` looks at every frame around the bottom, not at one. It drops frames where the
+plate covers the joints or a limb has shrunk or stretched, refuses when the skeleton jumps,
+and takes the deepest position that held for a few frames. Passing needs that to be seen
+once; failing needs most of the bottom to have been seen. Results within
+`DepthTolerances.uncertaintyMeters` below the line are "too close to call".
+
+Two more rules are judged per rep (`LiftCheck`): **lockout** (elbow angle for dips and
+muscle-ups, return to the starting height for squat and bench) and **no downward movement**
+during the ascent (only when the plate was tracked). `Rep.verdict` fails if any rule failed
+and passes only if every rule was seen and met.
 
 Verdicts have **three** states. `inconclusive` is amber, never green: green would
 credit a rep that was never judged, red would fail one that may have been legal.
@@ -366,8 +383,11 @@ A minimum separation between turnarounds is enforced *inside* the state machine 
 the up/down alternation invariant can never break — which is what lets peaks and
 valleys be paired without extra validation.
 
-Velocity is then displacement ÷ time over the concentric phase, with edge ramps
-trimmed; peak velocity is the 95th percentile of the smoothed velocity samples,
+A reversal smaller than `interruptionFraction` of the movement it sits in is merged back:
+a bar that sinks during a grind is one rep with a fault, not two reps.
+
+Velocity is then displacement ÷ time over the concentric phase, without the time spent
+standing still; peak velocity is the 95th percentile of the smoothed velocity samples,
 because a raw maximum is a single-sample outlier.
 
 ## The analysis layer: profiles, RPE and export
@@ -549,10 +569,6 @@ multiplier, so `AnalysisResult.rescaleToPlateDiameter` re-derives every metre-va
 left alone. That makes the correction instant and reversible, which is the only way an
 athlete can build trust in a scale they cannot verify by hand.
 
-`ColourPlateDetector` now evaluates the six largest blobs per frame instead of only the
-largest: one saturated object anywhere in frame (a banner, a bright towel) used to hide the
-real plate entirely.
-
 ### Velocity and depth use different evidence
 
 For a weighted dip the two questions are answered from different things:
@@ -621,32 +637,22 @@ a post-hoc correction. `AnalysisSetup` carries:
 the Analyse button. Correcting after the fact still works, but it means reading a wrong
 number first, which is why the choice moved forward.
 
-## One source per clip
+## One source per rep
 
-`HybridTrackedPointStrategy` tags each tracked point with its source. `TrackingSignal`
-splits its series wherever the tag changes — correct in isolation, but a plate detected in
-two frames out of three makes the series alternate plate → shoulder → plate, cutting it
-into slivers shorter than `minimumFramesForSignal`. A clean rep then reads as zero reps.
-
-The pipeline therefore counts plate coverage once and passes a `preferredSource`, dropping
-the other source entirely. If the plate then turns out to be stationary, every frame's
-landmark-only reading is still in `_FrameEvidence.bodyPoint`, so `_measure(bodyOnly: true)`
-retries from the body without touching the decoder.
+A plate centre and a shoulder have different baselines, so a signal never mixes them. The
+pipeline builds one signal from the plate and one from the body. Plate reps win; a body rep is
+used only where the plate was out of view for a good part of it. If the plate signal holds no
+rep at all the body is measured instead, from data already in memory.
 
 ## Manually marked plate
 
 `PlateRegion` (normalised centre + short-edge radius) is the athlete pointing at the load.
 `AnalysisSetup.plateRegion` carries it, and it changes three things:
 
-* **Search gating.** `PlateDetector.detect(frame, region:)` only considers blobs whose
-  centroid lies inside the circle. `_nextSearchRegion` then re-centres the window on each
-  detection at `PlateGeometry.plateSearchGateFactor` times its radius, and grows it by
-  `lostPlateGateGrowthFactor` per miss so a fast concentric can be re-acquired.
-* **Trust.** `HybridTrackedPointStrategy.trustedPlate` skips the stability and
-  body-proximity gates. Those exist to reject false positives from an untrusted detector;
-  a human already verified this one, and the gates would only reject it.
-* **Plate-only velocity.** `requiresPlateVelocity` forces `preferredSource: plate`, skips
-  the "plate did not move, measure the body instead" retry, and fails with filming advice
+* **Track choice.** Only a path that passes through the marked circle, at any moment of the
+  clip, is accepted by `PlateTrackBuilder`.
+* **Trust.** The marked plate skips the minimum-travel gate, which exists to reject scenery.
+* **Plate-only velocity.** The run skips the "plate did not move, measure the body instead" retry, and fails with filming advice
   when the plate is tracked in under `minimumManualPlateCoverage` of the frames. A wrong
   number that looks plausible is the worst outcome available, so a failure is preferred.
 
@@ -676,7 +682,7 @@ Algorithms receive these values; they never inline them. Tuning for a coach or a
 | Entities / metrics | Pure Dart unit tests, including corrupt-JSON tolerance |
 | Trim + sampling math | Pure functions (`VideoClip`, `VideoSamplingPlan`, `MediaPaths`) tested without a filesystem |
 | Tracking math | `FrameGeometry`, `ScaleCalibration`, `AmplitudeRepSegmenter`, `RepMetricsCalculator` tested against analytically known signals |
-| Plate detection | `ColourPlateDetector.detectInImage` runs on synthetic `image` bitmaps — no camera, no files |
+| Plate detection | `CirclePlateDetector.scanImage` runs on synthetic `image` bitmaps; `PlateTrackBuilder` on synthetic candidate lists |
 | Pipeline | Fakes for frames/pose/plate; asserts rep counts, velocity bands, depth verdicts and every failure mode |
 | Repositories | `InMemoryDatabase` — no plugin bindings, no temp dirs |
 | Media use cases | Fakes for `VideoStorage` / `VideoProbeService` / `MediaPickerService`; compensating deletes and ordering asserted |

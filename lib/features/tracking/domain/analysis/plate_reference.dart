@@ -1,4 +1,5 @@
 import '../../../../core/constants/tracking_constants.dart';
+import 'plate_track.dart';
 import 'tracked_point.dart';
 
 /// The plate the app proposes to use as its ruler.
@@ -161,6 +162,41 @@ abstract final class PlateReferenceBuilder {
       for (final cluster in clusters.take(PlateGeometry.maximumReferenceCandidates))
         _toReference(cluster, frameCount),
     ];
+  }
+
+  /// The reference for a plate that was followed through the clip.
+  ///
+  /// The preview frame is one where the plate has its typical size, so the ring drawn on
+  /// the still fits it.
+  static PlateReference fromTrack(
+    PlateTrack track, {
+    required List<Duration> timestamps,
+  }) {
+    final radius = track.perspective.referenceRadius;
+    int? best;
+    var bestScore = double.negativeInfinity;
+    for (var i = 0; i < track.detections.length; i++) {
+      final plate = track.detections[i];
+      if (plate == null) {
+        continue;
+      }
+      final score =
+          plate.confidence - 4 * (plate.radiusFraction / radius - 1).abs();
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    final plate = track.detections[best!]!;
+    return PlateReference(
+      centerX: plate.centerX,
+      centerY: plate.centerY,
+      radiusFraction: radius,
+      presence: track.coverage,
+      confidence: plate.confidence,
+      timestamp: timestamps[best],
+      detectedFrames: track.detectedCount,
+    );
   }
 
   /// Converts a cluster of observations into a reference.

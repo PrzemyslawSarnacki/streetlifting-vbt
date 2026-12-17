@@ -4,9 +4,10 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/velocity_zone_pill.dart';
+import '../../../../domain/entities/exercise.dart';
 import '../../../../domain/entities/rep.dart';
 
-/// Colour for a depth verdict.
+/// Colour for a verdict.
 ///
 /// Three distinct states, not two. An `inconclusive` verdict painted amber is the
 /// honest answer when the pose was occluded — showing green would credit a rep that
@@ -27,11 +28,18 @@ IconData depthStatusIcon(DepthStatus status) => switch (status) {
 /// Verdict copy, kept short enough to sit in a chip.
 String depthStatusLabel(DepthStatus status) => switch (status) {
   DepthStatus.passed => 'Pass',
-  DepthStatus.failed => 'High',
+  DepthStatus.failed => 'No rep',
   DepthStatus.inconclusive => 'Unclear',
 };
 
-/// One rep's depth chip: a coloured square with the rep number.
+/// Full-length verdict, for headings and screen readers.
+String _verdictTitle(DepthStatus verdict) => switch (verdict) {
+  DepthStatus.passed => 'Good rep',
+  DepthStatus.failed => 'No rep',
+  DepthStatus.inconclusive => 'Unclear',
+};
+
+/// One rep's verdict chip: a coloured square with the rep number.
 ///
 /// The primary feedback surface. Athletes count reps and want a verdict per rep, so
 /// the number is inside the chip and the colour carries the judgement — no legend
@@ -53,15 +61,14 @@ class RepDepthChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = depthStatusColor(rep.depth.status);
+    final verdict = rep.verdict;
+    final color = depthStatusColor(verdict);
     final textTheme = Theme.of(context).textTheme;
 
     return Semantics(
       button: onTap != null,
       selected: isActive,
-      label:
-          'Rep ${rep.index + 1}: ${rep.depth.label}'
-          '${rep.depth.status == DepthStatus.inconclusive ? '' : ', margin ${Formatters.meters(rep.depth.marginMeters.abs())} metres'}',
+      label: 'Rep ${rep.index + 1}: ${_verdictTitle(verdict)}',
       child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(
@@ -79,7 +86,7 @@ class RepDepthChip extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(depthStatusIcon(rep.depth.status), size: 16, color: color),
+              Icon(depthStatusIcon(verdict), size: 16, color: color),
               const SizedBox(height: 2),
               Text(
                 '${rep.index + 1}',
@@ -89,7 +96,7 @@ class RepDepthChip extends StatelessWidget {
                 ),
               ),
               Text(
-                depthStatusLabel(rep.depth.status),
+                depthStatusLabel(verdict),
                 style: textTheme.labelSmall?.copyWith(
                   color: color,
                   fontSize: 9,
@@ -147,10 +154,10 @@ class RepVerdictStrip extends StatelessWidget {
   }
 }
 
-/// Detailed verdict for a single rep: depth, margin and velocity.
+/// Detailed verdict for a single rep: every rule that was judged, and its velocity.
 ///
-/// Shown under the chip strip for the active rep, so the headline answer ("this one
-/// was high by 3 cm") is available without opening another screen.
+/// Shown under the chip strip for the active rep, so the reason for the call ("3 cm
+/// short", "elbows reached 151°") is available without opening another screen.
 class RepDetailCard extends StatelessWidget {
   const RepDetailCard({super.key, required this.rep});
 
@@ -159,8 +166,8 @@ class RepDetailCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final color = depthStatusColor(rep.depth.status);
-    final hasMargin = rep.depth.status != DepthStatus.inconclusive;
+    final verdict = rep.verdict;
+    final color = depthStatusColor(verdict);
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -174,24 +181,29 @@ class RepDetailCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Icon(depthStatusIcon(rep.depth.status), size: 18, color: color),
+              Icon(depthStatusIcon(verdict), size: 18, color: color),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
-                  'Rep ${rep.index + 1} · ${rep.depth.label}',
+                  'Rep ${rep.index + 1} · ${_verdictTitle(verdict)}',
                   style: textTheme.titleSmall?.copyWith(color: color),
                 ),
               ),
               VelocityZonePill(zone: rep.metrics.zone),
             ],
           ),
-          if (hasMargin) ...<Widget>[
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              _marginSentence(rep),
-              style: textTheme.labelSmall?.copyWith(color: AppColors.textMuted),
+          if (rep.depth.rule != DepthRule.none)
+            _RuleRow(
+              status: rep.depth.status,
+              label: rep.depth.rule.label,
+              detail: rep.depth.note ?? _marginSentence(rep.depth),
             ),
-          ],
+          for (final check in rep.checks)
+            _RuleRow(
+              status: check.status,
+              label: check.kind.label,
+              detail: check.detail,
+            ),
           const SizedBox(height: AppSpacing.md),
           Row(
             children: <Widget>[
@@ -228,14 +240,61 @@ class RepDetailCard extends StatelessWidget {
   /// The margin is the distance *beyond* the required position, signed: positive is
   /// past the standard, negative is short. Reporting the absolute value with the
   /// right preposition is far clearer than "margin: -0.03".
-  static String _marginSentence(Rep rep) {
-    final margin = rep.depth.marginMeters.abs();
-    final formatted = '${(margin * 100).toStringAsFixed(0)} cm';
-    return switch (rep.depth.status) {
-      DepthStatus.passed => '$formatted past the standard.',
-      DepthStatus.failed => '$formatted short of the standard.',
-      DepthStatus.inconclusive => '',
+  static String? _marginSentence(DepthJudgement depth) {
+    final centimetres = (depth.marginMeters.abs() * 100).round();
+    return switch (depth.status) {
+      DepthStatus.passed when depth.marginMeters <= 0 || centimetres == 0 =>
+        'Right at the line.',
+      DepthStatus.passed => '$centimetres cm past the line.',
+      DepthStatus.failed => '$centimetres cm short.',
+      DepthStatus.inconclusive => null,
     };
+  }
+}
+
+/// One judged rule with its outcome and the reason for it.
+class _RuleRow extends StatelessWidget {
+  const _RuleRow({required this.status, required this.label, this.detail});
+
+  final DepthStatus status;
+  final String label;
+  final String? detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final reason = detail;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(
+            depthStatusIcon(status),
+            size: 14,
+            color: depthStatusColor(status),
+            semanticLabel: depthStatusLabel(status),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                text: label,
+                children: <InlineSpan>[
+                  if (reason != null)
+                    TextSpan(
+                      text: '  $reason',
+                      style: const TextStyle(color: AppColors.textMuted),
+                    ),
+                ],
+              ),
+              style: textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -273,7 +332,7 @@ class _MiniStat extends StatelessWidget {
   }
 }
 
-/// Compact pass/fail tally, e.g. `3 / 5 depth OK`.
+/// Compact pass/fail tally, e.g. `3 / 5 good reps`.
 ///
 /// Deliberately counts only *judged* reps in the denominator: including
 /// inconclusive ones would make the fraction wrong in the athlete's favour or
@@ -285,17 +344,21 @@ class DepthSummaryBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final judged = reps.where((rep) => !rep.depth.isInconclusive).toList();
+    final judged = reps
+        .where((rep) => rep.verdict != DepthStatus.inconclusive)
+        .toList();
     if (judged.isEmpty) {
       return Text(
-        'Depth not judged',
+        'No rep could be fully judged',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: AppColors.warning,
         ),
       );
     }
 
-    final passed = judged.where((rep) => rep.depth.isPassed).length;
+    final passed = judged
+        .where((rep) => rep.verdict == DepthStatus.passed)
+        .length;
     final allPassed = passed == judged.length;
     final color = allPassed ? AppColors.success : AppColors.warning;
 
@@ -309,7 +372,7 @@ class DepthSummaryBadge extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         Text(
-          '$passed / ${judged.length} depth OK',
+          '$passed / ${judged.length} good reps',
           style: Theme.of(context).textTheme.labelMedium?.copyWith(
             color: color,
             fontWeight: FontWeight.w600,

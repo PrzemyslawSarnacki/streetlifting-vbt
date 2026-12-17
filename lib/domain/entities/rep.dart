@@ -13,11 +13,12 @@ class DepthJudgement {
     required this.rule,
     this.marginMeters = 0,
     this.confidence = 0,
+    this.note,
   });
 
   /// Used when tracking could not observe enough joints to decide.
-  const DepthJudgement.unknown(DepthRule rule)
-    : this(status: DepthStatus.inconclusive, rule: rule);
+  const DepthJudgement.unknown(DepthRule rule, {String? note})
+    : this(status: DepthStatus.inconclusive, rule: rule, note: note);
 
   factory DepthJudgement.fromJson(Map<String, dynamic> json) {
     return DepthJudgement(
@@ -29,6 +30,7 @@ class DepthJudgement {
       rule: enumByNameOr(DepthRule.values, json['rule'], DepthRule.none),
       marginMeters: asDouble(json['marginMeters']),
       confidence: asDouble(json['confidence']),
+      note: json['note'] as String?,
     );
   }
 
@@ -41,6 +43,9 @@ class DepthJudgement {
 
   /// Detector confidence for this judgement, 0..1.
   final double confidence;
+
+  /// Why the rep could not be judged, or that it was close. Shown to the athlete.
+  final String? note;
 
   bool get isPassed => status == DepthStatus.passed;
 
@@ -57,12 +62,14 @@ class DepthJudgement {
     DepthRule? rule,
     double? marginMeters,
     double? confidence,
+    String? note,
   }) {
     return DepthJudgement(
       status: status ?? this.status,
       rule: rule ?? this.rule,
       marginMeters: marginMeters ?? this.marginMeters,
       confidence: confidence ?? this.confidence,
+      note: note ?? this.note,
     );
   }
 
@@ -71,6 +78,7 @@ class DepthJudgement {
     'rule': rule.name,
     'marginMeters': marginMeters,
     'confidence': confidence,
+    if (note != null) 'note': note,
   };
 
   @override
@@ -80,11 +88,63 @@ class DepthJudgement {
             other.status == status &&
             other.rule == rule &&
             other.marginMeters == marginMeters &&
-            other.confidence == confidence;
+            other.confidence == confidence &&
+            other.note == note;
   }
 
   @override
-  int get hashCode => Object.hash(status, rule, marginMeters, confidence);
+  int get hashCode => Object.hash(status, rule, marginMeters, confidence, note);
+}
+
+/// A technical rule judged in addition to depth.
+enum LiftCheckKind {
+  /// The rep finished locked out.
+  lockout,
+
+  /// The bar never moved down during the ascent.
+  steadyAscent;
+
+  String get label => switch (this) {
+    LiftCheckKind.lockout => 'Lockout',
+    LiftCheckKind.steadyAscent => 'No downward movement',
+  };
+}
+
+/// The outcome of one [LiftCheckKind] for one rep.
+class LiftCheck {
+  const LiftCheck({required this.kind, required this.status, this.detail});
+
+  factory LiftCheck.fromJson(Map<String, dynamic> json) => LiftCheck(
+    kind: enumByNameOr(LiftCheckKind.values, json['kind'], LiftCheckKind.lockout),
+    status: enumByNameOr(
+      DepthStatus.values,
+      json['status'],
+      DepthStatus.inconclusive,
+    ),
+    detail: json['detail'] as String?,
+  );
+
+  final LiftCheckKind kind;
+  final DepthStatus status;
+
+  /// What was measured, in words the athlete can use.
+  final String? detail;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'kind': kind.name,
+    'status': status.name,
+    if (detail != null) 'detail': detail,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is LiftCheck &&
+      other.kind == kind &&
+      other.status == status &&
+      other.detail == detail;
+
+  @override
+  int get hashCode => Object.hash(kind, status, detail);
 }
 
 /// A sampled barbell position along the movement path.
@@ -140,6 +200,7 @@ class Rep {
     this.endOffset = Duration.zero,
     this.barPath = const <BarPathPoint>[],
     this.quality,
+    this.checks = const <LiftCheck>[],
   });
 
   factory Rep.fromJson(Map<String, dynamic> json) {
@@ -153,6 +214,7 @@ class Rep {
       quality: json['quality'] == null
           ? null
           : RepQuality.fromJson(asJsonMap(json['quality'])),
+      checks: asJsonList<LiftCheck>(json['checks'], LiftCheck.fromJson),
     );
   }
 
@@ -173,9 +235,30 @@ class Rep {
   /// existed or from an older stored set.
   final RepQuality? quality;
 
+  /// Rules other than depth. Empty for reps stored before they were judged.
+  final List<LiftCheck> checks;
+
   Duration get duration => endOffset - startOffset;
 
   bool get isDepthValid => depth.isPassed;
+
+  /// The call on the whole rep.
+  ///
+  /// One broken rule fails it. It only passes when every rule was seen and met: a rep
+  /// whose depth was hidden is "unclear", never "good".
+  DepthStatus get verdict {
+    if (depth.status == DepthStatus.failed ||
+        checks.any((check) => check.status == DepthStatus.failed)) {
+      return DepthStatus.failed;
+    }
+    final depthMet = depth.isPassed || depth.rule == DepthRule.none;
+    final known = depth.isPassed || checks.isNotEmpty;
+    return depthMet &&
+            known &&
+            checks.every((check) => check.status == DepthStatus.passed)
+        ? DepthStatus.passed
+        : DepthStatus.inconclusive;
+  }
 
   Rep copyWith({
     int? index,
@@ -185,6 +268,7 @@ class Rep {
     Duration? endOffset,
     List<BarPathPoint>? barPath,
     RepQuality? quality,
+    List<LiftCheck>? checks,
   }) {
     return Rep(
       index: index ?? this.index,
@@ -194,6 +278,7 @@ class Rep {
       endOffset: endOffset ?? this.endOffset,
       barPath: barPath ?? this.barPath,
       quality: quality ?? this.quality,
+      checks: checks ?? this.checks,
     );
   }
 
@@ -205,6 +290,8 @@ class Rep {
     'endOffsetUs': endOffset.inMicroseconds,
     'barPath': barPath.map((point) => point.toJson()).toList(growable: false),
     if (quality != null) 'quality': quality!.toJson(),
+    if (checks.isNotEmpty)
+      'checks': checks.map((check) => check.toJson()).toList(growable: false),
   };
 
   @override
@@ -221,8 +308,14 @@ class Rep {
         other.startOffset != startOffset ||
         other.endOffset != endOffset ||
         other.quality != quality ||
+        other.checks.length != checks.length ||
         other.barPath.length != barPath.length) {
       return false;
+    }
+    for (var i = 0; i < checks.length; i++) {
+      if (other.checks[i] != checks[i]) {
+        return false;
+      }
     }
     for (var i = 0; i < barPath.length; i++) {
       if (other.barPath[i] != barPath[i]) {
@@ -240,6 +333,7 @@ class Rep {
     startOffset,
     endOffset,
     quality,
+    Object.hashAll(checks),
     Object.hashAll(barPath),
   );
 }

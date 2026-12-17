@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/rep_metrics_calculator.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/rep_segmentation.dart';
@@ -150,7 +152,7 @@ void main() {
     });
 
     test('discards a rep whose peak velocity is implausible', () {
-      // A teleport: 3 m in one frame at 30 fps ≈ 90 m/s.
+      // A tracker sliding onto something else: 2.7 m in 0.3 s ≈ 9 m/s.
       final run = buildRun(
         sampleCount: 90,
         positionAt: (index) {
@@ -160,7 +162,7 @@ void main() {
           if (index < 40) {
             return 1.0 - (index - 30) * 0.3;
           }
-          return 0.0;
+          return math.min(1, -1.7 + (index - 39) * 0.3);
         },
       );
 

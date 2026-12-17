@@ -36,116 +36,103 @@ abstract final class PlateGeometry {
   /// human in shot.
   static const double maximumRadiusFraction = 0.45;
 
-  /// Accepted height/width ratio range of the detected blob's bounding box.
-  ///
-  /// A plate filmed square-on is a perfect circle (ratio 1.0); a camera angle
-  /// foreshortens it into an ellipse that is narrower than it is tall, never wider.
-  /// So the band runs from strongly elliptical up to slightly *over* 1.0, which
-  /// absorbs rasterisation and a tilt about the horizontal axis. An earlier, tighter
-  /// upper bound of 0.92 wrongly rejected every head-on plate.
-  static const double minimumAspectRatio = 0.55;
-  static const double maximumAspectRatio = 1.08;
+  // ---------------------------------------------------------------------------
+  // Rim detector (any plate colour)
+  // ---------------------------------------------------------------------------
 
-  /// How many of the largest blobs are geometrically evaluated per frame.
+  /// Short edge the frame is reduced to before searching for rims (pixels).
   ///
-  /// 6 is enough to include a plate that is not the biggest saturated object in the
-  /// frame, while keeping the per-frame cost to a handful of bbox tests.
-  static const int maximumCandidateBlobs = 6;
+  /// A 450 mm plate filmed at a normal distance is then ~90 px across, so the fitted
+  /// centre is good to a millimetre or two.
+  static const int rimAnalysisShortEdgePx = 288;
 
-  /// Blobs smaller than this many analysis pixels are ignored outright.
+  /// Radii searched, as a fraction of the short edge.
+  static const double minimumRimRadiusFraction = 0.07;
+  static const double maximumRimRadiusFraction = 0.36;
+
+  /// Ratio between neighbouring search radii.
+  static const double rimRadiusStep = 1.06;
+
+  /// Weakest edge (grey levels per pixel) that may vote.
   ///
-  /// At the 160 px analysis width, 120 px² is a ~6 px radius — far below the smallest
-  /// usable plate and comfortably above JPEG speckle.
-  static const int minimumCandidateAreaPx = 120;
+  /// Deliberately low: a black plate against a black rubber floor differs by a handful of
+  /// grey levels, and that is the normal case for a weighted dip.
+  static const double minimumRimGradient = 1.8;
 
-  /// Minimum fill of the bounding box (blob area / bbox area).
+  /// Edge strength beyond which a stronger edge earns no more weight.
+  static const double fullRimGradient = 8.0;
+
+  /// Votes a centre needs, per pixel of circumference, to be examined at all.
+  static const double minimumRimVoteFraction = 0.14;
+
+  /// Share of the rim that must show a radially aligned edge.
+  static const double minimumRimSupport = 0.22;
+
+  /// Radius fractions separating small, medium and large circles.
+  static const List<double> rimSizeBands = <double>[0.11, 0.18];
+
+  /// Accumulator peaks refined, and circles kept, per size band and frame.
+  static const int maximumRimPeaksPerBand = 140;
+  static const int maximumRimCandidatesPerBand = 14;
+
+  // ---------------------------------------------------------------------------
+  // Linking circles across the clip
+  // ---------------------------------------------------------------------------
+
+  /// Distinct moving circles extracted before ranking them.
+  static const int maximumTrackCandidates = 10;
+
+  /// Frames a plate may be unseen before its path is cut.
+  static const int maximumTrackGapFrames = 8;
+
+  /// Rim support that counts as neutral evidence; weaker circles cost a path score.
+  static const double trackConfidenceBias = 0.28;
+
+  /// The same once the plate's size is known: a faint circle of exactly the right size in
+  /// the right place is much better evidence than a faint circle alone.
+  static const double knownSizeConfidenceBias = 0.20;
+
+  /// Fastest plausible plate, in radii per second (≈3 m/s for a 450 mm plate).
+  static const double maximumTrackSpeedRadii = 13.5;
+
+  /// Furthest a plate may reappear from where it was last seen, in radii.
+  static const double maximumTrackJumpRadii = 2.0;
+
+  /// Largest change of `ln(radius)` between linked frames.
+  static const double maximumTrackGrowth = 0.09;
+
+  /// Vertical travel, in radii, below which a circle is scenery, and the travel at which
+  /// movement stops adding to a path's score. The shortest real lift, a bench press, is
+  /// roughly 1.3 radii.
+  static const double minimumTrackTravelRadii = 0.45;
+  static const double fullTrackTravelRadii = 1.2;
+
+  /// Half-length of the window in which a circle is checked for standing still.
+  static const double sceneryWindowSeconds = 2.0;
+
+  /// Share of that window a circle may spend in one spot before it is treated as scenery,
+  /// the share at which the full penalty applies, and that penalty.
   ///
-  /// A circle fills pi/4 ≈ 0.785. Requiring most of that rejects rings, bars,
-  /// and thin bright objects that happen to be roughly square-bounded.
-  static const double minimumCircularity = 0.58;
+  /// The start leaves room for the lockout between reps and for a paused bottom.
+  static const double sceneryShareStart = 0.50;
+  static const double sceneryShareFull = 0.75;
+  static const double sceneryPenalty = 0.30;
 
-  /// Minimum mean saturation (0..1) for a pixel to count as plate-coloured.
-  ///
-  /// Bumper plates are *extremely* saturated; an athlete's skin, a cotton t-shirt and a
-  /// painted wall are not. 0.58 is the value that separates them reliably: a lower
-  /// threshold (0.45, the original) selected skin and sleeves in warm gym lighting, which
-  /// is how the app ended up calling an upper arm a plate.
-  ///
-  /// The cost is a dull, dusty plate being missed — which is a missing measurement, not a
-  /// wrong one, and the athlete can now set the plate manually.
-  static const double minimumSaturation = 0.58;
+  /// How far a circle's size may be from the size expected at its height, as `ln(ratio)`,
+  /// once the plate's size is known.
+  static const double trackSizeTolerance = 0.14;
 
-  /// Minimum value/brightness (0..1) so dark plates are not detected in shadow.
-  static const double minimumValue = 0.20;
+  /// Longest time the plate may be hidden when re-linking with a known size (frames).
+  static const int maximumRelinkGapFrames = 45;
 
-  /// Minimum mean brightness of a detected blob, across the blob's own pixels.
-  ///
-  /// A dark navy object (a mat, a bag, navy shorts) is saturated enough to pass the
-  /// per-pixel mask yet far too dark to be a plate. Measured on real clips, the false
-  /// positives this rejects sat at V≈0.27–0.39 while genuine painted plates sit above
-  /// 0.5. Rejecting a *missed* plate only falls back to body tracking; accepting a dark
-  /// blob measures the wrong object, which is strictly worse.
-  static const double minimumBlobMeanValue = 0.40;
+  /// Focal length of a typical phone video, in short edges (≈28 mm equivalent).
+  static const double focalLengthShortEdges = 1.35;
 
-  /// Minimum travel (fraction of the short edge) a plate must show across a clip.
-  ///
-  /// A plate rides the load, so it moves during a set. A saturated object that stays put
-  /// — a blue mat, a kettlebell on the floor, a logo — is scenery. Requiring the plate to
-  /// actually move is what stops a *static* false positive becoming the velocity source
-  /// even when it survives every colour and shape test.
-  static const double minimumPlateTravelFraction = 0.02;
+  /// Steepest camera tilt accepted (tan 42°). Beyond it the fit is wrong, not the phone.
+  static const double maximumCameraTiltTangent = 0.90;
 
-  /// Maximum fraction of a blob's pixels that may be skin-toned before it is rejected.
-  ///
-  /// This is the check that stops a forearm, a thigh or a bare shoulder being read as a
-  /// plate. Skin is saturated enough in bright gym lighting to survive the colour mask,
-  /// and an arm bent or foreshortened can look almost circular. Half of a blob being
-  /// skin is unambiguous: a plate has no skin on it.
-  static const double maximumSkinFraction = 0.45;
-
-  /// Skin-tone bounds, in HSV (hue in degrees, saturation/value in 0..1).
-  ///
-  /// Chosen to include lit and shadowed skin (hue ~20–30°, moderate saturation) while
-  /// excluding saturated painted plates: a red plate (~0°, S≈0.83) and a yellow plate
-  /// (~48°, S≈0.83) both fall outside the saturation ceiling.
-  static const double skinMinimumHueDegrees = 0.0;
-  static const double skinMaximumHueDegrees = 50.0;
-  static const double skinMinimumSaturation = 0.12;
-  static const double skinMaximumSaturation = 0.78;
-  static const double skinMinimumValue = 0.20;
-  static const double skinMaximumValue = 0.95;
-
-  /// Saturation floor used *inside a hand-marked circle*.
-  ///
-  /// The athlete has already said "this is the plate", so the colour test only has to
-  /// localise it. Lowering the floor lets black rubber and navy steel plates — which the
-  /// automatic detector correctly ignores — be tracked once they are marked.
-  static const double manualMinimumSaturation = 0.30;
-
-  /// Brightness floor used inside a hand-marked circle.
-  static const double manualMinimumValue = 0.10;
-
-  /// How far a blob's centroid may sit from its bounding-box centre, as a fraction
-  /// of its radius.
-  ///
-  /// A filled circle is perfectly concentric. A shirt sleeve, a forearm or a patch of
-  /// skin on an arm is an elongated, often curved region whose centroid drifts far from
-  /// its box centre — this single check rejects most body parts that pass the saturation
-  /// and fill tests.
-  static const double maximumCentroidOffsetFraction = 0.28;
-
-  /// Margin (analysis pixels) from the frame edge inside which a blob is rejected.
-  ///
-  /// A wall, a floor mat or a sponsor banner runs off the edge of the frame. A plate in a
-  /// lift is surrounded by background on every side, so touching the border is a strong
-  /// signal the blob is scenery rather than equipment.
-  static const int borderMarginPx = 2;
-
-  /// Width the frame is downscaled to before analysis (pixels).
-  ///
-  /// Plate detection is a coarse localisation problem; 160 px is plenty for a
-  /// centroid and turns a 60 ms decode into ~4 ms.
-  static const int detectionWidthPx = 160;
+  /// Share of frames a path must cover.
+  static const double minimumTrackCoverage = 0.4;
 
   /// Consecutive frames a plate must persist before it is trusted.
   ///
@@ -200,24 +187,6 @@ abstract final class PlateGeometry {
   /// Confidence assigned to a plate that passed every geometric check.
   static const double confidentDetectionScore = 0.90;
 
-  /// Confidence multiplier applied per missing stability frame.
-  static const double stabilityPenalty = 0.15;
-
-  /// Maximum distance (short-edge units) a plate may sit from the athlete's body
-  /// midline before it is rejected as a false positive.
-  ///
-  /// The sanity check that keeps a red fire-alarm or a sponsor banner out of the
-  /// pipeline. Sized for a bench press, where the plate legitimately sits a fair
-  /// distance above the shoulders at lockout.
-  static const double maximumDistanceFromBody = 0.55;
-
-  /// Frames of plate loss tolerated while already locked onto a plate.
-  ///
-  /// The athlete's torso crosses the plate at the bottom of a squat for a few
-  /// frames. Dropping the lock there would put a gap in the middle of a rep,
-  /// exactly where the turnaround is measured.
-  static const int lostFrameTolerance = 4;
-
   // ---------------------------------------------------------------------------
   // Manually marked plate
   // ---------------------------------------------------------------------------
@@ -235,35 +204,6 @@ abstract final class PlateGeometry {
   /// is deliberately loose around a plate that is moving quickly.
   static const double maximumSearchRadiusFraction = 0.5;
 
-  /// Multiplier applied to the measured plate radius to form the next frame's search box.
-  ///
-  /// 2.4× lets the plate travel most of its own diameter between sampled frames — enough
-  /// for a fast concentric — without letting the box drift onto a neighbouring object.
-  static const double plateSearchGateFactor = 2.4;
-
-  /// How much the search box grows per frame while the plate is missing.
-  ///
-  /// A frozen box means a plate lost mid-rep is never found again; unbounded growth means
-  /// the box eventually covers the arm the athlete was trying to exclude. 1.6× per lost
-  /// frame re-acquires within a few frames and stops at
-  /// [maximumSearchRadiusFraction].
-  static const double lostPlateGateGrowthFactor = 1.6;
-
-  /// Confidence penalty applied per unit of distance between a blob and the centre of
-  /// the marked search window.
-  ///
-  /// With a marked plate the *nearest* plausible blob is almost always the right one, so
-  /// location outranks shape quality. At 0.45 a blob at the edge of the window loses
-  /// roughly as much confidence as it gains by being a perfect circle.
-  static const double regionDistancePenalty = 0.45;
-
-  /// Candidate blobs evaluated per frame when a plate has been marked.
-  ///
-  /// Higher than [maximumCandidateBlobs] because the scan is already narrowed to a small
-  /// window, so evaluating more of them is cheap and a partially occluded plate should not
-  /// be crowded out by specks.
-  static const int maximumRegionCandidateBlobs = 12;
-
   /// Fraction of frames a marked plate must be tracked in for a measurement to exist.
   ///
   /// The athlete pointed at a specific object, so a run that only finds it in a third of
@@ -271,12 +211,6 @@ abstract final class PlateGeometry {
   /// reporting a velocity from something else.
   static const double minimumManualPlateCoverage = 0.5;
 
-  /// Confidence attached to a scale derived from the circle the athlete drew.
-  ///
-  /// Below [confidentDetectionScore] because a hand-drawn circle is a coarse size
-  /// estimate, but far above [assumedScaleConfidence] because it is still a real plate
-  /// the athlete identified.
-  static const double manualRegionScaleConfidence = 0.5;
 }
 
 /// Anthropometric ratios used when no plate is visible.
@@ -342,24 +276,14 @@ abstract final class LandmarkTracking {
 
 /// Signal conditioning applied to the tracked point's position series.
 abstract final class SignalProcessing {
-  /// Half-width (in samples) of the centred moving average.
+  /// Half-length of the window a quadratic is fitted over for position and velocity.
   ///
-  /// A 5-sample window (~170 ms at 30 fps) removes keypoint jitter without
-  /// flattening the turnaround, which is where ROM is measured. Larger windows
-  /// visibly clip peak velocity.
-  static const int smoothingHalfWidth = 2;
+  /// ±120 ms is 7 samples at 30 fps: enough to average out sub-pixel detector noise,
+  /// short enough to keep the shape of a fast turnaround.
+  static const double fitHalfWindowSeconds = 0.12;
 
-  /// Half-width (in samples) of the velocity averaging window.
-  ///
-  /// Velocity is a derivative, so it amplifies noise. A slightly wider window
-  /// than the position filter is needed for a stable peak.
-  static const int velocitySmoothingHalfWidth = 3;
-
-  /// Weight given to the previous sample in the exponential fallback filter.
-  ///
-  /// Used when timestamps are irregular (variable frame rate): a centred window
-  /// is not meaningful then, so a light causal filter is applied instead.
-  static const double exponentialAlpha = 0.55;
+  /// Deviation from the local fit below which a sample is never treated as an outlier.
+  static const double outlierFloorMeters = 0.012;
 
   /// Maximum gap between samples (milliseconds) before the series is treated as
   /// discontinuous.
@@ -404,6 +328,29 @@ abstract final class RepDetection {
   /// three micro-reps at the bottom of a squat.
   static const double reversalHysteresisFraction = 0.22;
 
+  /// Largest reversal, relative to the whole movement, that still belongs to one rep.
+  static const double interruptionFraction = 0.35;
+
+  /// Distance from the turnaround or lockout, as a fraction of the rep, inside which the
+  /// bar counts as having arrived.
+  ///
+  /// Without it a lifter who stands at lockout for two seconds while drifting up a
+  /// centimetre has those two seconds averaged into their concentric velocity.
+  static const double arrivalBandFraction = 0.025;
+
+  /// Speed (m/s) at the first sample above which the clip started mid-movement.
+  static const double movingAtEdgeVelocity = 0.15;
+
+  /// Speed below which the bar counts as standing still, in metres per second.
+  static const double stillVelocity = 0.05;
+
+  /// Samples at the bottom needed to believe a lift really starts there.
+  static const int minimumSamplesAtBottom = 4;
+
+  /// The same when the tracked point only appeared partway through the clip. A plate that
+  /// comes back into the picture during a slow grind looks still for a moment.
+  static const int minimumSamplesAtBottomMidClip = 15;
+
   /// Minimum separation between accepted turnarounds (milliseconds).
   static const int minimumTurnaroundSeparationMs = 180;
 
@@ -413,18 +360,6 @@ abstract final class RepDetection {
 
 /// Velocity estimation.
 abstract final class VelocityEstimation {
-  /// Fraction of the concentric phase ignored at each end when averaging.
-  ///
-  /// The first and last ~8% of a phase contain the acceleration and deceleration
-  /// ramps. Including them drags mean concentric velocity down and makes it a
-  /// worse proxy for bar speed intent.
-  static const double phaseEdgeTrimFraction = 0.08;
-
-  /// Minimum samples required before [phaseEdgeTrimFraction] is applied.
-  ///
-  /// Trimming 8% off a 4-sample phase would leave nothing meaningful.
-  static const int minimumSamplesForEdgeTrim = 8;
-
   /// Peak velocity is reported as this percentile of the smoothed velocity
   /// samples rather than the raw maximum.
   ///
@@ -445,25 +380,71 @@ abstract final class VelocityEstimation {
   static const int minimumPauseMs = 120;
 }
 
-/// Depth judgement tolerances per rule.
+/// Judging tolerances per rule.
+///
+/// ## Why there is a band and not a line
+///
+/// Three sizes of the same pose model, run on the same frame of a real dip, place the
+/// shoulder up to 3 cm apart. A rep closer to the line than that cannot honestly be
+/// called either way, so each rule has a pass line in the athlete's favour, a fail line
+/// beyond the measurement error, and "too close to call" in between.
 abstract final class DepthTolerances {
-  /// Hip-crease-above-knee margin treated as "parallel" (metres).
-  ///
-  /// Powerlifting judges allow a small margin; the same slack is applied so the
-  /// app does not call a visibly parallel squat high.
-  static const double squatParallelMeters = 0.010;
+  /// Squat: how far the hip may be above the knee and still pass, in metres.
+  static const double squatParallelMeters = 0.020;
 
-  /// Shoulder-above-elbow margin treated as a complete dip (metres).
-  static const double dipDepthMeters = 0.010;
+  /// Dip: how far the shoulder may be above the elbow and still pass, in metres.
+  static const double dipDepthMeters = 0.020;
+
+  /// Dip, strict standard: how far the shoulder must drop below the elbow, in metres.
+  ///
+  /// A drop a side judge can see. The earlier value, half an upper arm (~15 cm), failed
+  /// every legal dip.
+  static const double dipStrictDropMeters = 0.030;
+
+  /// Width of the "too close to call" zone below the pass line, in metres.
+  static const double uncertaintyMeters = 0.020;
 
   /// Minimum joint confidence before a depth verdict is emitted.
   ///
   /// Below this the answer is `inconclusive` rather than a guess.
   static const double minimumJudgeConfidence = 0.55;
+
+  /// Time either side of the turnaround searched for the deepest position.
+  ///
+  /// A plate hanging from a belt reaches its lowest point a few frames away from the
+  /// shoulders, so judging exactly one frame under-reads depth.
+  static const Duration judgeWindow = Duration(milliseconds: 250);
+
+  /// Limb length, relative to its usual length in the clip, outside which a skeleton is
+  /// considered broken.
+  static const double minimumLimbRatio = 0.72;
+  static const double maximumLimbRatio = 1.45;
+
+  /// Share of frames around the turnaround that must hold a believable skeleton.
+  static const double minimumBelievableShare = 0.6;
+
+  /// Change of the margin between neighbouring frames above which the skeleton is jumping
+  /// around. A fast descent moves about 2 cm per frame.
+  static const double maximumMarginStepMeters = 0.045;
+
+  /// Elbow angle that counts as locked out, and the angle below which it clearly is not.
+  static const double lockoutDegrees = 160;
+  static const double notLockedDegrees = 148;
+
+  /// How far below its starting height the bar may finish and still count as locked out,
+  /// and the shortfall that clearly is not.
+  static const double lockoutHeightMeters = 0.03;
+  static const double notLockedHeightMeters = 0.06;
+
+  /// Downward movement during the ascent that counts as a drop, in metres.
+  static const double ascentDropMeters = 0.02;
 }
 
 /// Analysis-run limits.
 abstract final class AnalysisRun {
+  /// Frames whose plates are searched at the same time, each on its own isolate.
+  static const int parallelPlateScans = 4;
+
   /// Progress is emitted every N processed frames.
   ///
   /// Rebuilding a progress bar per frame would cost more than the inference.

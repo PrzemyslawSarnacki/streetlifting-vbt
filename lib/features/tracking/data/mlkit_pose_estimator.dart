@@ -29,10 +29,9 @@ import '../domain/pose_estimator.dart';
 /// * [PoseDetectionMode.stream] — keeps BlazePose's inter-frame tracking state
 ///   alive, which materially stabilises landmarks across a rep. `single` would
 ///   re-detect from scratch per frame and jitter more.
-/// * [PoseDetectionModel.base] vs `.accurate` — `accurate` produces better
-///   keypoints on occlusion at roughly 3× the cost. Analysing a 10-second clip is
-///   an offline job, so [useAccurateModel] is exposed for athletes who prefer
-///   quality over wait.
+/// * [PoseDetectionModel.base] vs `.accurate` — `accurate` is the default. It is slower,
+///   but depth is judged to a couple of centimetres and the base model loses the upper
+///   arm or thigh exactly at the bottom of a rep, which turns good reps into "unclear".
 ///
 /// ## Coordinate normalisation
 ///
@@ -43,7 +42,7 @@ import '../domain/pose_estimator.dart';
 class MlKitPoseEstimator implements PoseEstimator {
   MlKitPoseEstimator({
     required AppLogger logger,
-    this.useAccurateModel = false,
+    this.useAccurateModel = true,
   }) : _logger = logger;
 
   final AppLogger _logger;
@@ -71,9 +70,7 @@ class MlKitPoseEstimator implements PoseEstimator {
         model: useAccurateModel
             ? PoseDetectionModel.accurate
             : PoseDetectionModel.base,
-        mode: useAccurateModel
-            ? PoseDetectionMode.single
-            : PoseDetectionMode.stream,
+        mode: PoseDetectionMode.stream,
       ),
     );
     _isReady = true;

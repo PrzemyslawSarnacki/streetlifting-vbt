@@ -59,12 +59,8 @@ void main() {
       final deep = DipDepthStandard.shoulderBelowElbow.thresholdMeters(0);
 
       expect(deep, greaterThan(parallel));
-      // Roughly half an upper arm.
-      final expected =
-          BodyProportions.upperArmToHeightRatio *
-          BodyProportions.defaultHeightMeters *
-          0.5;
-      expect(deep, closeTo(expected, 1e-9));
+      // A drop a side judge can see, and not more: half an upper arm failed legal dips.
+      expect(deep, closeTo(DepthTolerances.dipStrictDropMeters, 1e-9));
     });
 
     test('every standard has distinct copy', () {
@@ -163,11 +159,12 @@ void main() {
 
     test('is stricter than parallel for the same pose', () {
       final parallel = _judge(
-        _dipPose(shoulderY: 0.52, elbowY: 0.50),
+        // Shoulder about 1 mm below the elbow: parallel, nothing more.
+        _dipPose(shoulderY: 0.5003, elbowY: 0.50),
         standard: DipDepthStandard.upperArmBelowHorizontal,
       );
       final deeper = _judge(
-        _dipPose(shoulderY: 0.52, elbowY: 0.50),
+        _dipPose(shoulderY: 0.5003, elbowY: 0.50),
         standard: strict,
       );
 
@@ -179,7 +176,7 @@ void main() {
   });
 
   group('depthJudgeFor with a dip standard', () {
-    PoseFrame dipPose() => _dipPose(shoulderY: 0.52, elbowY: 0.50);
+    PoseFrame dipPose() => _dipPose(shoulderY: 0.5003, elbowY: 0.50);
 
     test('propagates the standard to the dip judge', () {
       final parallel = depthJudgeFor(DepthRule.upperArmBelowElbow)

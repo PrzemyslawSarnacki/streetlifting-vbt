@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lift_judge/core/constants/tracking_constants.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/rep_segmentation.dart';
@@ -120,10 +122,69 @@ void main() {
     });
 
     test('drops a phase longer than the maximum', () {
-      // 20 s per cycle far exceeds the 8 s phase limit.
-      final reps = segmentSquats(reps: 1, cycleSeconds: 20);
+      // 15 s per phase far exceeds the 8 s limit.
+      final reps = segmentSquats(reps: 1, cycleSeconds: 30);
 
       expect(reps, isEmpty);
+    });
+
+    test('does not count standing still as part of the rep', () {
+      // 2 s standing, one 3 s squat, 2 s standing.
+      final run = buildRun(
+        sampleCount: 210,
+        positionAt: (index) {
+          final seconds = index / 30 - 2;
+          return seconds < 0 || seconds > 3 ? 1.5 : squatPositionAt(seconds);
+        },
+      );
+      final rep = segmenter.segment(run, minimumAmplitudeMeters: 0.2).single;
+
+      expect(rep.startTimestamp.inMilliseconds, closeTo(2000, 150));
+      expect(rep.endTimestamp.inMilliseconds, closeTo(5000, 150));
+      expect(rep.isPartial, isFalse);
+    });
+
+    test('finds a first rep that starts from the floor', () {
+      // Deadlift: 1 s still on the floor, then a 1.5 s pull.
+      final run = buildRun(
+        sampleCount: 90,
+        positionAt: (index) {
+          final seconds = index / 30 - 1;
+          if (seconds < 0) return 0.2;
+          if (seconds > 1.5) return 0.8;
+          return squatPositionAt(1.5 + seconds, topMeters: 0.8);
+        },
+      );
+      final rep = segmenter.segment(run, minimumAmplitudeMeters: 0.2).single;
+
+      expect(rep.amplitudeMeters, closeTo(0.6, 0.01));
+      expect(rep.isBottomUnseen, isFalse);
+    });
+
+    test('counts a grind that sinks on the way up as one rep', () {
+      final run = buildRun(
+        sampleCount: 181,
+        positionAt: (index) =>
+            squatPositionAt(index / 30.0001, cycleSeconds: 6) -
+            (index > 125 && index < 150
+                ? 0.2 * math.sin(math.pi * (index - 125) / 25)
+                : 0),
+      );
+
+      expect(
+        segmenter.segment(run, minimumAmplitudeMeters: 0.1),
+        hasLength(1),
+      );
+    });
+
+    test('marks a rep whose bottom was never seen', () {
+      final run = buildRun(
+        sampleCount: 50,
+        positionAt: (index) => squatPositionAt((1.6 + index / 30).clamp(0, 2.99)),
+      );
+      final reps = segmenter.segment(run, minimumAmplitudeMeters: 0.2);
+
+      expect(reps.every((rep) => rep.isBottomUnseen), isTrue);
     });
 
     test('respects the maximum rep cap', () {

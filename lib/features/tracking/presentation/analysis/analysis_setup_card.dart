@@ -143,7 +143,7 @@ class AnalysisSetupCard extends ConsumerWidget {
                 setup.tracksPlateManually
                     ? 'Velocity is measured from the plate you marked, and from '
                           'nothing else. An arm cannot be mistaken for the load.'
-                    : 'LiftJudge finds a plate by colour and shape. If it keeps '
+                    : 'LiftJudge finds the moving plate by its round rim. If it keeps '
                           'locking onto an arm, a sleeve or a bottle, mark the plate '
                           'yourself.',
                 style: textTheme.labelSmall,

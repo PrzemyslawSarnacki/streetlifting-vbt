@@ -129,6 +129,10 @@ class RepMetricsCalculator {
     startTimestamp: segment.startTimestamp,
     bottomTimestamp: segment.bottomTimestamp,
     endTimestamp: segment.endTimestamp,
+    arrivalIndex: segment.arrivalIndex,
+    arrivalTimestamp: segment.arrivalTimestamp,
+    isCutShort: segment.isCutShort,
+    isBottomUnseen: segment.isBottomUnseen,
   );
 
   _RawRep? _measure(SignalRun run, RepSegment segment) {
@@ -158,7 +162,7 @@ class RepMetricsCalculator {
     // The eccentric phase travels *down*: in up-positive space that is a negative
     // displacement from the start of the rep to the turnaround.
     final eccentricDisplacement =
-        positions[segment.bottomIndex] - positions[segment.startIndex];
+        positions[segment.arrivalIndex] - positions[segment.startIndex];
     final eccentricVelocity = eccentricSeconds > 0 && eccentricDisplacement < 0
         ? eccentricDisplacement.abs() / eccentricSeconds
         : null;
@@ -168,7 +172,8 @@ class RepMetricsCalculator {
       meanVelocity: meanVelocity,
       peakVelocity: _peakVelocity(velocities, segment.bottomIndex, segment.endIndex),
       eccentricVelocity: eccentricVelocity,
-      romMeters: displacement,
+      // Bottom to top, including the few millimetres trimmed off the phase ends.
+      romMeters: segment.amplitudeMeters,
       pause: _pauseDuration(run, segment),
       path: _buildPath(run, segment),
     );

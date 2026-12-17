@@ -4,10 +4,9 @@ import '../../../../core/constants/tracking_constants.dart';
 ///
 /// ## Why the athlete can mark the plate instead of trusting the detector
 ///
-/// The colour detector is a heuristic: it finds a saturated, round, plate-sized blob. In
-/// a real gym that describes a knee sleeve, a bottle, a logo or a bright patch of floor as
-/// readily as it describes a plate, and no threshold tuning fixes that — the information
-/// simply is not in the pixels. What *is* available is the athlete, who can point at the
+/// The detector looks for round rims and the tracker keeps the one that travels like a
+/// load. A second loaded bar moving in the background can still win that contest, and no
+/// threshold tuning fixes it — the information simply is not in the pixels. What *is* available is the athlete, who can point at the
 /// plate in one gesture.
 ///
 /// Two jobs come out of that one gesture:

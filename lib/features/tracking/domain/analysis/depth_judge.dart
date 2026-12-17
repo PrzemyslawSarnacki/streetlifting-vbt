@@ -6,6 +6,7 @@ import '../../../../domain/entities/exercise.dart';
 import '../../../../domain/entities/rep.dart';
 import '../pose_estimator.dart';
 import 'frame_geometry.dart';
+import 'joint_angles.dart';
 
 export '../../../../domain/entities/depth_standard.dart';
 
@@ -32,6 +33,20 @@ abstract interface class DepthJudge {
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
   });
+
+  /// The verdict for a margin, so a margin gathered over several frames is called by the
+  /// same thresholds as a single one.
+  DepthStatus statusFor(double marginMeters);
+}
+
+/// Three-way call around a pass line; see [DepthTolerances].
+DepthStatus _call(double marginMeters, double passLineMeters) {
+  if (marginMeters >= passLineMeters) {
+    return DepthStatus.passed;
+  }
+  return marginMeters >= passLineMeters - DepthTolerances.uncertaintyMeters
+      ? DepthStatus.inconclusive
+      : DepthStatus.failed;
 }
 
 /// Resolves a judge for a rule.
@@ -52,7 +67,7 @@ DepthJudge depthJudgeFor(
   DepthRule.barToChest ||
   DepthRule.chinOverBar ||
   DepthRule.chestToBar ||
-  DepthRule.none => const InconclusiveDepthJudge(),
+  DepthRule.none => InconclusiveDepthJudge(rule),
 };
 
 /// Squat: the hip crease must reach or pass the top of the knee.
@@ -61,9 +76,8 @@ DepthJudge depthJudgeFor(
 ///
 /// In a side view, "hip crease below knee" reduces to comparing the vertical
 /// position of the hip joint with that of the knee joint — the trademark of a
-/// legal powerlifting squat. The hip is taken as the midpoint of both hips and the
-/// knee as the midpoint of both knees, because a side view hides one side and a
-/// single-side keypoint would inherit that side's projection error.
+/// legal powerlifting squat. The caller removes the hidden side of the body first (see
+/// `BodySideSelector`); both sides are averaged only when both were really seen.
 ///
 /// A tolerance of [DepthTolerances.squatParallelMeters] is applied in the athlete's
 /// favour. Depth judgement from a phone camera has centimetre-scale uncertainty;
@@ -101,17 +115,17 @@ class HipCreaseDepthJudge implements DepthJudge {
     final marginShortEdges = kneeHeight - hipHeight;
     final marginMeters = marginShortEdges * scaleMetersPerShortEdge;
 
-    final status = marginMeters >= -DepthTolerances.squatParallelMeters
-        ? DepthStatus.passed
-        : DepthStatus.failed;
-
     return DepthJudgement(
-      status: status,
+      status: statusFor(marginMeters),
       rule: rule,
       marginMeters: marginMeters,
       confidence: confidence,
     );
   }
+
+  @override
+  DepthStatus statusFor(double marginMeters) =>
+      _call(marginMeters, -DepthTolerances.squatParallelMeters);
 }
 
 /// Dip: the upper arm must descend to at least horizontal at the turnaround.
@@ -170,17 +184,17 @@ class UpperArmDepthJudge implements DepthJudge {
     final marginMeters =
         (elbowHeight - shoulderHeight) * scaleMetersPerShortEdge;
 
-    final status = marginMeters >= standard.thresholdMeters(toleranceMeters)
-        ? DepthStatus.passed
-        : DepthStatus.failed;
-
     return DepthJudgement(
-      status: status,
+      status: statusFor(marginMeters),
       rule: rule,
       marginMeters: marginMeters,
       confidence: confidence,
     );
   }
+
+  @override
+  DepthStatus statusFor(double marginMeters) =>
+      _call(marginMeters, standard.thresholdMeters(toleranceMeters));
 }
 
 /// Lockout: the elbows must be straight at the end of the concentric phase.
@@ -189,12 +203,14 @@ class UpperArmDepthJudge implements DepthJudge {
 /// lockout is an *articulation* property: it must hold whether the athlete is
 /// standing, hanging or mid-air.
 class LockoutDepthJudge implements DepthJudge {
-  const LockoutDepthJudge({this.minimumExtensionDegrees = 165});
+  const LockoutDepthJudge({
+    this.minimumExtensionDegrees = DepthTolerances.lockoutDegrees,
+  });
 
   /// Interior elbow angle treated as locked out.
   ///
-  /// 165° rather than 180° because pose keypoints on a straight arm still carry a
-  /// few degrees of noise, and 180° is unreachable in practice.
+  /// Well short of 180° because pose keypoints on a visibly straight arm measure
+  /// 160–179° on real footage.
   final double minimumExtensionDegrees;
 
   @override
@@ -208,16 +224,14 @@ class LockoutDepthJudge implements DepthJudge {
   }) {
     // Deliberately evaluated on the *end* pose by the caller; this judge reads
     // whichever pose it is handed, so the pipeline passes the lockout frame.
-    final angle = _elbowAngle(bottomPose);
+    final angle = elbowExtension(bottomPose, geometry);
     if (angle == null) {
       return DepthJudgement.unknown(rule);
     }
 
     final extension = angle.value;
     return DepthJudgement(
-      status: extension >= minimumExtensionDegrees
-          ? DepthStatus.passed
-          : DepthStatus.failed,
+      status: statusFor((extension - minimumExtensionDegrees) / 100),
       rule: rule,
       // Convert the angular shortfall into an approximate positional margin so the
       // UI has a single, consistent "how far off" number.
@@ -226,7 +240,26 @@ class LockoutDepthJudge implements DepthJudge {
     );
   }
 
-  ({double value, double confidence})? _elbowAngle(PoseFrame pose) {
+  @override
+  DepthStatus statusFor(double marginMeters) {
+    final extension = minimumExtensionDegrees + marginMeters * 100;
+    if (extension >= minimumExtensionDegrees) {
+      return DepthStatus.passed;
+    }
+    return extension >= DepthTolerances.notLockedDegrees
+        ? DepthStatus.inconclusive
+        : DepthStatus.failed;
+  }
+
+  /// Interior elbow angle of the better-seen arm, in degrees.
+  ///
+  /// Goes through [JointAngleCalculator] because landmarks are normalised per axis: on a
+  /// portrait clip, an angle taken from raw coordinates is tens of degrees off.
+  static ({double value, double confidence})? elbowExtension(
+    PoseFrame pose,
+    FrameGeometry geometry,
+  ) {
+    ({double value, double confidence})? best;
     for (final side in <(String, String, String)>[
       (JointNames.leftShoulder, JointNames.leftElbow, JointNames.leftWrist),
       (JointNames.rightShoulder, JointNames.rightElbow, JointNames.rightWrist),
@@ -241,39 +274,21 @@ class LockoutDepthJudge implements DepthJudge {
         math.min(shoulder.confidence, elbow.confidence),
         wrist.confidence,
       );
-      if (confidence < DepthTolerances.minimumJudgeConfidence) {
+      if (confidence < DepthTolerances.minimumJudgeConfidence ||
+          (best != null && best.confidence >= confidence)) {
         continue;
       }
-      return (
-        value: _interiorAngle(shoulder.x, shoulder.y, elbow.x, elbow.y, wrist.x, wrist.y),
-        confidence: confidence,
+      final angle = JointAngleCalculator.angleBetween(
+        shoulder,
+        elbow,
+        wrist,
+        geometry,
       );
+      if (angle != null) {
+        best = (value: angle, confidence: confidence);
+      }
     }
-    return null;
-  }
-
-  /// Angle at the middle vertex, in degrees.
-  static double _interiorAngle(
-    double ax,
-    double ay,
-    double bx,
-    double by,
-    double cx,
-    double cy,
-  ) {
-    final v1x = ax - bx;
-    final v1y = ay - by;
-    final v2x = cx - bx;
-    final v2y = cy - by;
-
-    final dot = v1x * v2x + v1y * v2y;
-    final magnitude = math.sqrt(v1x * v1x + v1y * v1y) *
-        math.sqrt(v2x * v2x + v2y * v2y);
-    if (magnitude == 0) {
-      return 0;
-    }
-    final cosine = (dot / magnitude).clamp(-1.0, 1.0);
-    return math.acos(cosine) * 180 / math.pi;
+    return best;
   }
 }
 
@@ -293,6 +308,9 @@ class InconclusiveDepthJudge implements DepthJudge {
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
   }) => DepthJudgement.unknown(rule);
+
+  @override
+  DepthStatus statusFor(double marginMeters) => DepthStatus.inconclusive;
 }
 
 /// Averages a bilateral landmark pair, tolerating one missing side.

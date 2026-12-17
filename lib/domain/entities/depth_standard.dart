@@ -18,9 +18,7 @@ enum DipDepthStandard {
 
   /// Shoulder drops clearly below the elbow.
   ///
-  /// The stricter standard. Requires roughly half an upper arm of extra depth
-  /// beyond [upperArmBelowHorizontal] — the smallest drop that reads as
-  /// unambiguous rather than a judgement call.
+  /// The stricter standard: a drop below the elbow that is visible from the side.
   shoulderBelowElbow;
 
   String get label => switch (this) {
@@ -42,10 +40,6 @@ enum DipDepthStandard {
   /// is not failed over a centimetre of detection error.
   double thresholdMeters(double toleranceMeters) => switch (this) {
     DipDepthStandard.upperArmBelowHorizontal => -toleranceMeters,
-    DipDepthStandard.shoulderBelowElbow =>
-      BodyProportions.upperArmToHeightRatio *
-              BodyProportions.defaultHeightMeters *
-              0.5 -
-          toleranceMeters,
+    DipDepthStandard.shoulderBelowElbow => DepthTolerances.dipStrictDropMeters,
   };
 }

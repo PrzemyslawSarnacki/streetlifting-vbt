@@ -132,7 +132,7 @@ class TrackingSignal {
   final FrameGeometry geometry;
   final ScaleCalibration calibration;
 
-  /// Number of frames that produced a tracked point (before run splitting).
+  /// Number of analysed frames, or of tracked points when that is unknown.
   final int totalSamples;
 
   /// Runs that are long enough to analyse.
@@ -172,6 +172,7 @@ class TrackingSignal {
     required List<SignalSample> samples,
     required FrameGeometry geometry,
     required ScaleCalibration calibration,
+    int? frameCount,
   }) {
     if (samples.isEmpty || !calibration.isUsable) {
       return null;
@@ -207,7 +208,7 @@ class TrackingSignal {
       runs: runs,
       geometry: geometry,
       calibration: calibration,
-      totalSamples: ordered.length,
+      totalSamples: frameCount ?? ordered.length,
     );
   }
 
@@ -220,11 +221,7 @@ class TrackingSignal {
       return;
     }
 
-    final smoothed = _smoothPositions(samples);
-    final velocities = _smoothVelocities(
-      smoothed,
-      samples.map((sample) => sample.timestamp).toList(),
-    );
+    final (smoothed, velocities) = _localFit(samples);
 
     runs.add(
       SignalRun(
@@ -236,68 +233,108 @@ class TrackingSignal {
     );
   }
 
-  /// Centred moving average with a shrinking window at the edges.
+  /// Position and velocity from a quadratic fitted around every sample.
   ///
-  /// Edge handling matters: padding with the first value would create a flat spot
-  /// at the start and end of every run, and those are precisely the frames where
-  /// the athlete is at lockout and a rep boundary is decided.
-  static List<double> _smoothPositions(List<SignalSample> samples) {
-    final halfWidth = SignalProcessing.smoothingHalfWidth;
-    final values = samples.map((sample) => sample.positionMeters).toList();
-    final result = List<double>.filled(values.length, 0);
+  /// A moving average pulls every peak and valley inwards, which shortens the range of
+  /// motion and lowers peak velocity — most of all at 30 fps. A local quadratic follows a
+  /// turnaround instead of flattening it, and its slope *is* the velocity, so nothing has
+  /// to be differentiated and smoothed a second time. It works on timestamps, so a few
+  /// missing frames do not bend the curve.
+  ///
+  /// The second pass lowers the weight of samples far from the first fit: one frame where
+  /// the detector latched onto the wrong ring should not appear as bar speed.
+  static (List<double>, List<double>) _localFit(List<SignalSample> samples) {
+    final times = <double>[
+      for (final sample in samples)
+        sample.timestamp.inMicroseconds / Duration.microsecondsPerSecond,
+    ];
+    final values = <double>[for (final sample in samples) sample.positionMeters];
+    final weights = List<double>.filled(values.length, 1);
+    var positions = values;
+    var velocities = List<double>.filled(values.length, 0);
 
-    for (var index = 0; index < values.length; index++) {
-      final from = math.max(0, index - halfWidth);
-      final to = math.min(values.length - 1, index + halfWidth);
-      var total = 0.0;
-      for (var cursor = from; cursor <= to; cursor++) {
-        total += values[cursor];
+    for (var pass = 0; pass < 2; pass++) {
+      final nextPositions = List<double>.filled(values.length, 0);
+      final nextVelocities = List<double>.filled(values.length, 0);
+      for (var i = 0; i < values.length; i++) {
+        final fit = _quadraticAt(times, values, weights, i);
+        nextPositions[i] = fit.$1;
+        nextVelocities[i] = fit.$2;
       }
-      result[index] = total / (to - from + 1);
+      positions = nextPositions;
+      velocities = nextVelocities;
+
+      final residuals = <double>[
+        for (var i = 0; i < values.length; i++) (values[i] - positions[i]).abs(),
+      ];
+      final sorted = List<double>.of(residuals)..sort();
+      final limit = math.max(
+        6 * sorted[sorted.length ~/ 2],
+        SignalProcessing.outlierFloorMeters,
+      );
+      for (var i = 0; i < values.length; i++) {
+        final u = residuals[i] / limit;
+        weights[i] = u >= 1 ? 0.01 : math.pow(1 - u * u, 2).toDouble();
+      }
     }
-    return result;
+    return (positions, velocities);
   }
 
-  /// Centred-difference derivative followed by a second smoothing pass.
-  ///
-  /// A derivative amplifies jitter, so velocity is never taken from raw positions.
-  /// The centred difference is used instead of a forward difference because a
-  /// forward difference is biased half a sample into the future, which shifts the
-  /// measured peak away from the actual moment of maximum bar speed.
-  static List<double> _smoothVelocities(
-    List<double> positions,
-    List<Duration> timestamps,
+  static (double, double) _quadraticAt(
+    List<double> times,
+    List<double> values,
+    List<double> weights,
+    int index,
   ) {
-    final halfWidth = SignalProcessing.velocitySmoothingHalfWidth;
-    final raw = List<double>.filled(positions.length, 0);
-
-    for (var index = 0; index < positions.length; index++) {
-      final previous = math.max(0, index - 1);
-      final next = math.min(positions.length - 1, index + 1);
-      if (previous == next) {
-        raw[index] = 0;
-        continue;
-      }
-      final seconds = (timestamps[next] - timestamps[previous]).inMicroseconds /
-          Duration.microsecondsPerSecond;
-      if (seconds <= 0) {
-        raw[index] = 0;
-        continue;
-      }
-      raw[index] = (positions[next] - positions[previous]) / seconds;
+    const half = SignalProcessing.fitHalfWindowSeconds;
+    var from = index;
+    var to = index;
+    while (from > 0 && times[index] - times[from - 1] <= half) {
+      from--;
+    }
+    while (to < times.length - 1 && times[to + 1] - times[index] <= half) {
+      to++;
+    }
+    // Sparse stretches still need enough points for a parabola.
+    while (to - from < 4 && (from > 0 || to < times.length - 1)) {
+      if (from > 0) from--;
+      if (to < times.length - 1) to++;
     }
 
-    final smoothed = List<double>.filled(raw.length, 0);
-    for (var index = 0; index < raw.length; index++) {
-      final from = math.max(0, index - halfWidth);
-      final to = math.min(raw.length - 1, index + halfWidth);
-      var total = 0.0;
-      for (var cursor = from; cursor <= to; cursor++) {
-        total += raw[cursor];
-      }
-      smoothed[index] = total / (to - from + 1);
+    // Normal equations for value = p + v·t + q·t², centred on the sample.
+    var s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0;
+    var y0 = 0.0, y1 = 0.0, y2 = 0.0;
+    final span = math.max(half, math.max(times[index] - times[from], times[to] - times[index]));
+    for (var i = from; i <= to; i++) {
+      final t = times[i] - times[index];
+      final u = t / (span * 1.15);
+      final w = weights[i] * (1 - u * u);
+      final t2 = t * t;
+      s0 += w;
+      s1 += w * t;
+      s2 += w * t2;
+      s3 += w * t2 * t;
+      s4 += w * t2 * t2;
+      y0 += w * values[i];
+      y1 += w * values[i] * t;
+      y2 += w * values[i] * t2;
     }
-    return smoothed;
+    final determinant =
+        s0 * (s2 * s4 - s3 * s3) - s1 * (s1 * s4 - s3 * s2) + s2 * (s1 * s3 - s2 * s2);
+    if (determinant.abs() < 1e-14) {
+      final slope = s0 * s2 - s1 * s1;
+      if (slope.abs() < 1e-12) {
+        return (values[index], 0);
+      }
+      return ((y0 * s2 - y1 * s1) / slope, (s0 * y1 - s1 * y0) / slope);
+    }
+    final p =
+        (y0 * (s2 * s4 - s3 * s3) - s1 * (y1 * s4 - s3 * y2) + s2 * (y1 * s3 - s2 * y2)) /
+        determinant;
+    final v =
+        (s0 * (y1 * s4 - y2 * s3) - y0 * (s1 * s4 - s3 * s2) + s2 * (s1 * y2 - y1 * s2)) /
+        determinant;
+    return (p, v);
   }
 }
 
@@ -317,18 +354,23 @@ class SignalSampleBuilder {
   final ScaleCalibration calibration;
 
   /// Converts a tracked point into a sample, or `null` when it cannot be trusted.
+  ///
+  /// [cameraOffsetY] is how far the camera has shifted the picture (short-edge units) and
+  /// is removed from the measurement, but not from the overlay coordinates.
   SignalSample? build({
     required TrackedPoint point,
     required int frameIndex,
     required Duration timestamp,
+    double cameraOffsetY = 0,
   }) {
     if (!point.isReliable) {
       return null;
     }
 
     // Image y grows downwards; negate so that "up" is positive.
-    final verticalInShortEdges = -geometry.vertical(point.y);
-    final positionMeters = calibration.toMeters(verticalInShortEdges);
+    final positionMeters = -calibration.heightToMeters(
+      geometry.vertical(point.y) - cameraOffsetY,
+    );
 
     if (!positionMeters.isFinite) {
       return null;

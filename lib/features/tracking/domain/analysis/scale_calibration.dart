@@ -1,5 +1,6 @@
 import '../../../../core/constants/tracking_constants.dart';
 import 'frame_geometry.dart';
+import 'plate_perspective.dart';
 
 /// What a calibration was derived from.
 ///
@@ -64,6 +65,7 @@ class ScaleCalibration {
     required this.metersPerShortEdge,
     required this.source,
     required this.confidence,
+    this.perspective,
   });
 
   /// No usable calibration. Metres derived from this are meaningless, so
@@ -82,6 +84,11 @@ class ScaleCalibration {
   /// 0..1 confidence in the calibration itself.
   final double confidence;
 
+  /// How the scale changes with height in the picture, when a tracked plate revealed it.
+  ///
+  /// `null` means one scale for the whole frame.
+  final PlatePerspective? perspective;
+
   /// Whether distances from this calibration may be presented as metres.
   bool get isUsable =>
       metersPerShortEdge > 0 && confidence >= ScaleLimits.minimumUsableConfidence;
@@ -91,6 +98,18 @@ class ScaleCalibration {
 
   /// Converts a length in short-edge units to metres.
   double toMeters(double shortEdgeUnits) => shortEdgeUnits * metersPerShortEdge;
+
+  /// Converts an image height (short-edge units, growing downwards) to metres, growing
+  /// downwards too. Only differences are meaningful.
+  double heightToMeters(double y) {
+    final model = perspective;
+    if (model == null) {
+      return toMeters(y);
+    }
+    // The product of the last two is the real plate radius, and it stays right when the
+    // athlete picks another plate size afterwards.
+    return model.heightInRadii(y) * metersPerShortEdge * model.referenceRadius;
+  }
 
   /// Converts metres back to short-edge units.
   double toShortEdgeUnits(double meters) =>

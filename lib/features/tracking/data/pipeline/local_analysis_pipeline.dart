@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
 
 import '../../../../core/constants/analysis_constants.dart';
 import '../../../../core/constants/tracking_constants.dart';
 import '../../../../core/error/app_exception.dart';
 import '../../../../domain/entities/depth_standard.dart';
+import '../../../../domain/entities/exercise.dart';
 import '../../../../domain/entities/metrics.dart';
 import '../../../../domain/entities/rep.dart';
 import '../../../../domain/entities/rep_quality.dart';
@@ -12,9 +15,12 @@ import '../../domain/analysis/analysis_pipeline.dart';
 import '../../domain/analysis/analysis_profile.dart';
 import '../../domain/analysis/analysis_setup.dart';
 import '../../domain/analysis/plate_reference.dart';
-import '../../domain/analysis/plate_region.dart';
+import '../../domain/analysis/plate_track.dart';
 import '../../domain/analysis/analysis_result.dart';
+import '../../domain/analysis/body_side.dart';
+import '../../domain/analysis/camera_motion.dart';
 import '../../domain/analysis/depth_judge.dart';
+import '../../domain/analysis/rep_judge.dart';
 import '../../domain/analysis/frame_geometry.dart';
 import '../../domain/analysis/joint_angles.dart';
 import '../../domain/analysis/motion_series.dart';
@@ -143,21 +149,6 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
         manualRegion != null ||
         (profile.usePlateDetection && setup.usePlateReference);
 
-    final tracker = HybridTrackedPointStrategy(
-      landmarks: profile.landmarkChain,
-      preferPlate: usePlates,
-      // The athlete verified the plate, so the false-positive gates would only get in
-      // the way — see [HybridTrackedPointStrategy.trustedPlate].
-      trustedPlate: manualRegion != null,
-    );
-
-    // The landmark-only reading of every frame.
-    //
-    // Kept alongside the tracked point because the hybrid tracker deliberately returns
-    // one point per frame. If the plate wins and then turns out to be a stationary
-    // object, the body reading is the only thing left to measure — and reconstructing it
-    // would mean either re-decoding the video or re-running the pose model. Resolving the
-    // landmarks twice is pure arithmetic on data already in hand.
     final bodyStrategy = profile.landmarkChain;
 
     // Seed the geometry from the *rotation-aware* display size. The coded size can be
@@ -173,12 +164,21 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     // truth about the pixel grid the landmarks live in.
     var adoptedFrameGeometry = false;
 
-    final evidence = <_FrameEvidence>[];
-
-    // The search window for a hand-marked plate. It starts as the exact circle the athlete
-    // drew and then follows the last detection, which is what turns "a plate is somewhere
-    // in this clip" into "this plate is here, one frame later".
-    var searchRegion = manualRegion;
+    final raw = <_RawFrame>[];
+    final camera = CameraMotionEstimator();
+    final pending = Queue<(Duration, PoseFrame?, Future<PlateScan>)>();
+    Future<void> collectOldest() async {
+      final (timestamp, pose, scanning) = pending.removeFirst();
+      final scan = await scanning;
+      raw.add(
+        _RawFrame(
+          timestamp: timestamp,
+          pose: pose,
+          candidates: scan.candidates,
+          camera: camera.add(scan.thumbnail),
+        ),
+      );
+    }
 
     var frameIndex = 0;
 
@@ -199,40 +199,14 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
           adoptedFrameGeometry = true;
         }
 
+        // Pose runs natively and in order; the rim search runs a few frames behind it on
+        // other cores.
+        final scanning = _safeScan(frame, usePlates);
         final pose = await _safePose(frame);
-        final plate = await _safePlate(frame, usePlates, region: searchRegion);
-        if (searchRegion != null) {
-          searchRegion = _nextSearchRegion(searchRegion, plate);
+        pending.add((frame.timestamp, pose, scanning));
+        if (pending.length >= AnalysisRun.parallelPlateScans) {
+          await collectOldest();
         }
-
-        final point = tracker.resolve(
-          TrackingContext(
-            frame: frame,
-            geometry: geometry,
-            pose: pose,
-            plate: plate,
-          ),
-        );
-
-        evidence.add(
-          _FrameEvidence(
-            frameIndex: frameIndex,
-            timestamp: frame.timestamp,
-            pose: pose,
-            plate: plate,
-            point: point,
-            bodyPoint: usePlates
-                ? bodyStrategy.resolve(
-                    TrackingContext(
-                      frame: frame,
-                      geometry: geometry,
-                      pose: pose,
-                      plate: plate,
-                    ),
-                  )
-                : point,
-          ),
-        );
 
         if (frameIndex % AnalysisRun.progressInterval == 0) {
           yield AnalysisFrameProcessed(
@@ -255,7 +229,11 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       return;
     }
 
-    if (evidence.isEmpty) {
+    while (pending.isNotEmpty) {
+      await collectOldest();
+    }
+
+    if (raw.isEmpty) {
       yield const AnalysisFailed(
         'No frames could be read from this clip. It may be damaged.',
       );
@@ -270,44 +248,22 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       return;
     }
 
-    // Scale is allowed to be a guess, but the body is not.
-    //
-    // Everything the app reports is a distance between tracked landmarks, so a clip where
-    // the pose model found almost nothing has no measurement in it at all. Failing here
-    // with filming advice is more useful than completing with zero reps, which reads as
-    // "you did nothing" rather than "the camera was wrong".
-    final poseCoverage = evidence
-            .where((item) => item.point != null)
-            .length /
-        evidence.length;
-    if (poseCoverage < _minimumPoseCoverageForAnalysis) {
-      yield const AnalysisFailed(
-        'LiftJudge could not find your body in this clip. Film from the side with '
-        'your whole body in frame, then analyse again.',
-      );
-      return;
-    }
-
-    // Plate observations are collapsed once and reused by both calibration and the
-    // confirmation UI, so the reference the athlete sees is the one that was measured.
-    final plateCandidates = PlateReferenceBuilder.buildCandidates(
-      <PlateObservation>[
-        for (final item in evidence)
-          if (item.plate != null)
-            PlateObservation(plate: item.plate!, timestamp: item.timestamp),
-      ],
-      frameCount: evidence.length,
-    );
-
-    // How much of the clip the tracker actually measured from a plate. Needed before
-    // calibration because a hand-marked plate has to be found in the footage for the run
-    // to mean anything.
-    final platePointCount = evidence
-        .where((item) => item.point?.source == TrackedPointSource.plate)
-        .length;
-    final plateCoverage = evidence.isEmpty
-        ? 0.0
-        : platePointCount / evidence.length;
+    // Which circle is the plate? Asked once, with the whole clip in view.
+    final tracks = usePlates
+        ? PlateTrackBuilder.candidates(
+            <PlateTrackFrame>[
+              for (final frame in raw)
+                PlateTrackFrame(
+                  timestamp: frame.timestamp,
+                  candidates: frame.candidates,
+                  camera: frame.camera,
+                ),
+            ],
+            geometry: geometry,
+            region: manualRegion,
+          )
+        : const <PlateTrack>[];
+    final track = _chooseTrack(tracks, setup);
 
     // A marked plate that was not tracked is a failed run, not a body measurement.
     //
@@ -315,7 +271,8 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     // Measuring a shoulder instead answers a different question, and it answers it with a
     // number that looks just as plausible — the worst kind of wrong.
     if (manualRegion != null &&
-        plateCoverage < PlateGeometry.minimumManualPlateCoverage) {
+        (track == null ||
+            track.coverage < PlateGeometry.minimumManualPlateCoverage)) {
       yield const AnalysisFailed(
         'LiftJudge could not keep track of the plate you marked. Draw the circle '
         'tightly around a plate that stays visible for the whole rep, then analyse '
@@ -324,148 +281,85 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       return;
     }
 
-    // A plate the athlete confirmed before the run wins over anything detected: they were
-    // shown the frame and chose it, which is better evidence than a colour heuristic.
-    final confirmedRadius = setup.hasConfirmedPlate
-        ? setup.plateRadiusFraction
-        : null;
+    // From here on only the side of the body the camera can see exists; see
+    // [BodySideSelector] for why the other one is worse than missing.
+    final side = BodySideSelector.select(<PoseFrame>[
+      for (final frame in raw) ?frame.pose,
+    ]);
+    final evidence = <_FrameEvidence>[
+      for (var i = 0; i < raw.length; i++)
+        _evidence(
+          index: i,
+          frame: raw[i],
+          side: side,
+          plate: track?.detections[i],
+          geometry: geometry,
+          bodyStrategy: bodyStrategy,
+        ),
+    ];
 
-    // The radius the scale is derived from, most trustworthy first: a plate the athlete
-    // confirmed, a plate the detector found repeatedly, then the circle they drew.
-    final plateRadius = !usePlates
-        ? null
-        : confirmedRadius ??
-              (plateCandidates.isEmpty
-                  ? null
-                  : plateCandidates.first.radiusFraction) ??
-              manualRegion?.radiusFraction;
+    // Scale is allowed to be a guess, but the thing being measured is not.
+    //
+    // With neither a plate nor a body there is no measurement in the clip at all. Failing
+    // here with filming advice is more useful than completing with zero reps, which reads
+    // as "you did nothing" rather than "the camera was wrong".
+    final poseCoverage =
+        evidence.where((item) => item.bodyPoint != null).length /
+        evidence.length;
+    if (track == null && poseCoverage < _minimumPoseCoverageForAnalysis) {
+      yield const AnalysisFailed(
+        'LiftJudge could not find your body in this clip. Film from the side with '
+        'your whole body in frame, then analyse again.',
+      );
+      return;
+    }
 
-    final plateScaleConfidence = confirmedRadius != null
-        ? PlateGeometry.confidentDetectionScore
-        : plateCandidates.isNotEmpty
-        ? PlateGeometry.confidentDetectionScore *
-              (0.6 + 0.4 * plateCandidates.first.presence.clamp(0.0, 1.0))
-        : PlateGeometry.manualRegionScaleConfidence;
+    final timestamps = <Duration>[for (final frame in raw) frame.timestamp];
+    final plateCandidates = <PlateReference>[
+      if (track != null)
+        PlateReferenceBuilder.fromTrack(track, timestamps: timestamps),
+      for (final other in tracks)
+        if (!identical(other, track))
+          PlateReferenceBuilder.fromTrack(other, timestamps: timestamps),
+    ].take(PlateGeometry.maximumReferenceCandidates).toList();
+    final plateReference = plateCandidates.isEmpty ? null : plateCandidates.first;
 
-    final calibration = _plateCalibration(
-          radiusFraction: plateRadius,
-          diameterMeters: setup.plateDiameterMeters,
-          confidence: plateScaleConfidence,
-        ) ??
+    final calibration =
+        (track == null ? null : _plateCalibration(track, setup)) ??
         _calibrate(
           evidence: evidence,
           geometry: geometry,
           athleteHeightMeters:
               request.athleteHeightMeters ?? BodyProportions.defaultHeightMeters,
-          plateCandidates: plateCandidates,
-          setup: setup,
+          movement: profile.movement,
         );
 
-    final plateReference = confirmedRadius != null
-        ? PlateReference(
-            centerX: 0.5,
-            centerY: 0.5,
-            radiusFraction: confirmedRadius,
-            presence: 1,
-            confidence: PlateGeometry.confidentDetectionScore,
-            timestamp: clip.trimStart,
-            detectedFrames: evidence.length,
-          )
-        : plateCandidates.isNotEmpty
-        ? plateCandidates.first
-        : manualRegion == null
-        ? null
-        // The circle the athlete drew is itself a valid reference: it is a plate, and
-        // they measured it by hand.
-        : PlateReference(
-            centerX: manualRegion.centerX,
-            centerY: manualRegion.centerY,
-            radiusFraction: manualRegion.radiusFraction,
-            presence: plateCoverage,
-            confidence: PlateGeometry.manualRegionScaleConfidence,
-            timestamp: clip.trimStart,
-            detectedFrames: platePointCount,
-          );
-
-    // Commit to one source for the whole clip.
-    //
-    // The hybrid tracker tags each point, and the signal builder used to split the series
-    // wherever the tag changed. That is correct for avoiding a fake jump, but in practice a
-    // plate that is detected in two frames out of three makes the series alternate
-    // plate -> shoulder -> plate, cutting it into slivers too short to hold a rep. The
-    // result was "a clean rep detected as zero reps".
-    //
-    // Deciding once, from the evidence, removes that failure entirely: a clip is measured
-    // from the plate or from the body, never from an interleaving of both.
-    //
-    // A marked plate skips the decision: it is the only source, because that is what
-    // marking it meant.
-    //
-    // A detected plate additionally has to *move*. A plate rides the load, so it travels
-    // during a set; a stationary saturated object (a blue mat, a kettlebell on the floor)
-    // survives the colour and shape checks yet cannot be the bar. Without this gate such
-    // an object becomes the velocity source and reports a flat line — or, worse, a noisy
-    // one — instead of the athlete.
-    final plateMoves = manualRegion != null ||
-        _plateTravelFraction(evidence, geometry) >=
-            PlateGeometry.minimumPlateTravelFraction;
-
-    final usePlateSignal =
-        manualRegion != null ||
-        (usePlates &&
-            plateCandidates.isNotEmpty &&
-            plateMoves &&
-            platePointCount >=
-                evidence.length * _minimumPlateCoverageForSignal);
-
-    // Plates are enabled but the detected object is not a usable plate (missing, static,
-    // or tracked in too few frames). Measuring it would report a flat line or splice
-    // different sources together; measure the body instead, in one pass.
-    final measureBodyOnly =
-        usePlates && manualRegion == null && !usePlateSignal;
-
-    final result = _measure(
+    AnalysisResult measure({required bool usePlate}) => _measure(
       clip: clip,
       profile: profile,
       plan: plan,
       geometry: geometry,
       calibration: calibration,
       evidence: evidence,
+      rawPoses: <PoseFrame>[for (final frame in raw) ?frame.pose],
       elapsed: stopwatch.elapsed,
       dipStandard: request.dipDepthStandard,
       targetRomMeters: request.exercise?.expectedRomMeters,
       plateReference: plateReference,
       plateCandidates: plateCandidates,
-      preferredSource: usePlateSignal ? TrackedPointSource.plate : null,
-      bodyOnly: measureBodyOnly,
+      usePlate: usePlate,
+      // On a bench press the plate and rack hide most of the body, and a marked plate
+      // means "measure this and nothing else".
+      fillGapsFromBody:
+          manualRegion == null &&
+          profile.movement != MovementPattern.benchPress,
     );
 
-    // A plate that does not move is not this rep.
-    //
-    // Committing to the plate is what stops the series fragmenting, but it also means a
-    // wrong detection — a knee, a bottle, a logo — produces a flat line and therefore
-    // zero reps, which reads to the athlete as "a good rep judged as nothing". Plate
-    // evidence is only useful if it moves, so when it does not, the body series is
-    // measured instead. That is a second pass over data already in memory: no frames are
-    // re-decoded and no model runs again.
-    //
-    // Not done for a marked plate: the athlete already rejected the body as the source,
-    // and silently measuring it would undo their choice.
-    final measured = result.isEmpty && usePlateSignal && manualRegion == null
-        ? _measure(
-            clip: clip,
-            profile: profile,
-            plan: plan,
-            geometry: geometry,
-            calibration: calibration,
-            evidence: evidence,
-            elapsed: stopwatch.elapsed,
-            dipStandard: request.dipDepthStandard,
-            targetRomMeters: request.exercise?.expectedRomMeters,
-            plateReference: plateReference,
-            plateCandidates: plateCandidates,
-            bodyOnly: true,
-          )
+    final result = measure(usePlate: track != null);
+    // The plate moved but held no rep. The body is the second opinion: a measurement over
+    // data already in memory, with no frame decoded again.
+    final measured = result.isEmpty && track != null && manualRegion == null
+        ? measure(usePlate: false)
         : result;
 
     // A tracked plate with no rep in it is a framing problem, and saying so is more
@@ -504,46 +398,52 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     }
   }
 
-  Future<PlateDetection?> _safePlate(
-    VideoFrame frame,
-    bool enabled, {
-    PlateRegion? region,
-  }) async {
+  Future<PlateScan> _safeScan(VideoFrame frame, bool enabled) async {
     if (!enabled || !_plateDetector.isAvailable) {
-      return null;
+      return PlateScan.empty;
     }
     try {
-      return await _plateDetector.detect(frame, region: region);
+      return await _plateDetector.scan(frame);
     } catch (_) {
-      return null;
+      return PlateScan.empty;
     }
   }
 
-  /// Advances the search window one frame.
-  ///
-  /// On a hit the window re-centres on the plate at
-  /// [PlateGeometry.plateSearchGateFactor] times its radius. On a miss it grows, because a
-  /// frozen window would never recover a plate that left it during a fast concentric — and
-  /// a window that grows without a limit would eventually contain the arm the athlete was
-  /// trying to exclude.
-  static PlateRegion _nextSearchRegion(
-    PlateRegion current,
-    PlateDetection? plate,
-  ) {
-    if (plate == null) {
-      return current.withRadius(
-        current.radiusFraction * PlateGeometry.lostPlateGateGrowthFactor,
-      );
+  /// The best track, or the one whose size the athlete confirmed.
+  static PlateTrack? _chooseTrack(List<PlateTrack> tracks, AnalysisSetup setup) {
+    if (tracks.isEmpty) {
+      return null;
     }
-    return PlateRegion(
-      centerX: plate.centerX,
-      centerY: plate.centerY,
-      radiusFraction: (plate.radiusFraction *
-              PlateGeometry.plateSearchGateFactor)
-          .clamp(
-            PlateGeometry.minimumRadiusFraction,
-            PlateGeometry.maximumSearchRadiusFraction,
-          ),
+    final confirmed = setup.hasConfirmedPlate ? setup.plateRadiusFraction : null;
+    if (confirmed == null) {
+      return tracks.first;
+    }
+    double error(PlateTrack track) =>
+        (track.perspective.referenceRadius / confirmed - 1).abs();
+    return tracks.reduce((a, b) => error(b) < error(a) - 0.05 ? b : a);
+  }
+
+  static _FrameEvidence _evidence({
+    required int index,
+    required _RawFrame frame,
+    required BodySide side,
+    required PlateDetection? plate,
+    required FrameGeometry geometry,
+    required TrackedPointStrategy bodyStrategy,
+  }) {
+    final fullPose = frame.pose;
+    final pose = fullPose == null
+        ? null
+        : BodySideSelector.visible(fullPose, side);
+    return _FrameEvidence(
+      frameIndex: index,
+      timestamp: frame.timestamp,
+      pose: pose,
+      plate: plate,
+      camera: frame.camera,
+      bodyPoint: bodyStrategy.resolve(
+        TrackingContext(geometry: geometry, pose: pose),
+      ),
     );
   }
 
@@ -551,89 +451,49 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
   // Phase 2: calibration
   // ---------------------------------------------------------------------------
 
-  /// Derives the best available scale from the collected evidence.
+  /// Scale from the tracked plate and the plate size the athlete is using.
   ///
-  /// ## A plate wins outright whenever it is usable
-  ///
-  /// This is deliberately not a confidence contest. A plate is a known physical object,
-  /// so its scale is exact apart from detection noise; a body-height estimate also
-  /// depends on the athlete's declared height and on the pose model seeing their whole
-  /// body — which is routinely false when the clip is framed tightly. Letting a confident
-  /// body estimate outvote a real plate is how every velocity ends up a few percent wrong
-  /// for no visible reason.
-  ///
-  /// The body candidates only compete with each other, and only when no plate was found.
-  /// Builds a plate-based calibration for the plate size the athlete is using.
-  ///
-  /// Kept separate from [_calibrate] because the diameter belongs to the athlete's
-  /// session, not to the detection: a 250 mm change plate treated as a 450 mm competition
-  /// plate reports every velocity 1.8x too high while looking entirely plausible.
-  ScaleCalibration? _plateCalibration({
-    required double? radiusFraction,
-    required double diameterMeters,
-    required double confidence,
-  }) {
-    final radius = radiusFraction;
-    if (radius == null || radius <= 0 || diameterMeters <= 0) {
+  /// This is deliberately not a confidence contest against body height. A plate is a known
+  /// physical object, so its scale is exact apart from detection noise; a body-height
+  /// estimate also depends on a declared height and on the pose model seeing a whole body,
+  /// which a tight crop routinely defeats.
+  static ScaleCalibration? _plateCalibration(
+    PlateTrack track,
+    AnalysisSetup setup,
+  ) {
+    final radius = track.perspective.referenceRadius;
+    final scale = setup.plateDiameterMeters / 2 / radius;
+    if (!scale.isFinite ||
+        scale < ScaleLimits.minimumMetersPerShortEdge ||
+        scale > ScaleLimits.maximumMetersPerShortEdge) {
       return null;
     }
-
-    final scale = PlateReferenceBuilder.confirmedMetersPerShortEdge(
-      reference: PlateReference(
-        centerX: 0.5,
-        centerY: 0.5,
-        radiusFraction: radius,
-        presence: 1,
-        confidence: confidence,
-        timestamp: Duration.zero,
-        detectedFrames: 0,
-      ),
-      diameterMeters: diameterMeters,
-    );
-    if (scale == null) {
-      return null;
-    }
-
     return ScaleCalibration(
       metersPerShortEdge: scale,
       source: ScaleSource.plate,
-      confidence: confidence.clamp(0.0, 1.0),
+      confidence:
+          PlateGeometry.confidentDetectionScore *
+          (0.6 + 0.4 * track.coverage.clamp(0.0, 1.0)),
+      perspective: track.perspective,
     );
   }
 
+  /// Scale from the athlete's body, for clips without a plate.
   ScaleCalibration _calibrate({
     required List<_FrameEvidence> evidence,
     required FrameGeometry geometry,
     required double athleteHeightMeters,
-    required List<PlateReference> plateCandidates,
-    required AnalysisSetup setup,
+    required MovementPattern movement,
   }) {
     final height = athleteHeightMeters.clamp(
       BodyProportions.minimumHeightMeters,
       BodyProportions.maximumHeightMeters,
     );
 
-    // A plate wins outright when one was found and plates are allowed.
-    //
-    // Deliberately not a confidence contest against body height: a plate is a known
-    // physical object, so its scale is exact apart from detection noise, while a
-    // body-height estimate also depends on a declared height and on the pose model seeing a
-    // whole body — which a tight crop routinely defeats.
-    if (setup.usePlateReference && plateCandidates.isNotEmpty) {
-      final best = plateCandidates.first;
-      final plate = _plateCalibration(
-        radiusFraction: best.radiusFraction,
-        diameterMeters: setup.plateDiameterMeters,
-        confidence: PlateGeometry.confidentDetectionScore *
-            (0.6 + 0.4 * best.presence.clamp(0.0, 1.0)),
-      );
-      if (plate != null && plate.isUsable) {
-        return plate;
-      }
-    }
-
     final body = ScaleCalibration.best(<ScaleCalibration>[
-      _bodyHeightCalibration(evidence, geometry, height),
+      // Lying on a bench, nose to ankle is a horizontal distance, not a height.
+      if (movement != MovementPattern.benchPress)
+        _bodyHeightCalibration(evidence, geometry, height),
       _torsoCalibration(evidence, geometry, height),
     ]);
     if (body.isUsable) {
@@ -737,11 +597,18 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
         continue;
       }
 
-      final span = (hips.y - shoulders.y).abs();
+      // True length rather than the vertical part of it, so a leaning or lying torso
+      // measures the same as an upright one.
+      final span = geometry.distance(
+        shoulders.x,
+        shoulders.y,
+        hips.x,
+        hips.y,
+      );
       if (span <= 0) {
         continue;
       }
-      fractions.add(geometry.vertical(span));
+      fractions.add(span);
     }
 
     if (fractions.length < LandmarkTracking.minimumFramesForSignal) {
@@ -772,49 +639,32 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     required List<_FrameEvidence> evidence,
     required Duration elapsed,
     required DipDepthStandard dipStandard,
+    required List<PoseFrame> rawPoses,
+    required bool usePlate,
+    required bool fillGapsFromBody,
     double? targetRomMeters,
     PlateReference? plateReference,
     List<PlateReference> plateCandidates = const <PlateReference>[],
-    TrackedPointSource? preferredSource,
-    bool bodyOnly = false,
   }) {
-    final builder = SignalSampleBuilder(
+    // One source per signal: mixing a plate point with a shoulder point injects a fake
+    // displacement, and alternating between them slices the series too finely to hold a
+    // rep.
+    final signal = _signal(
+      evidence,
       geometry: geometry,
       calibration: calibration,
+      fromPlate: usePlate,
     );
+    final bodySignal = usePlate && fillGapsFromBody
+        ? _signal(
+            evidence,
+            geometry: geometry,
+            calibration: calibration,
+            fromPlate: false,
+          )
+        : null;
 
-    final samples = <SignalSample>[];
-    for (final item in evidence) {
-      // `bodyOnly` is the "the plate did not move" retry: the same frames, read from the
-      // landmarks instead of the plate.
-      final point = bodyOnly ? item.bodyPoint : item.point;
-      if (point == null) {
-        continue;
-      }
-      // One source per clip: mixing a plate point with a shoulder point injects a fake
-      // displacement, and alternating between them slices the series too finely to hold a
-      // rep. When the plate is the chosen source, body points are dropped (and the reverse
-      // is not needed, because a plate-less run has no plate points at all).
-      if (preferredSource != null && point.source != preferredSource) {
-        continue;
-      }
-      final sample = builder.build(
-        point: point,
-        frameIndex: item.frameIndex,
-        timestamp: item.timestamp,
-      );
-      if (sample != null) {
-        samples.add(sample);
-      }
-    }
-
-    final signal = TrackingSignal.build(
-      samples: samples,
-      geometry: geometry,
-      calibration: calibration,
-    );
-
-    if (signal == null) {
+    if (signal == null && bodySignal == null) {
       return _emptyResult(
         clip: clip,
         profile: profile,
@@ -826,24 +676,21 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       );
     }
 
-    final posesByFrame = <int, PoseFrame>{
-      for (final item in evidence)
-        if (item.pose != null) item.frameIndex: item.pose!,
-    };
-
-    final judge = depthJudgeFor(
-      profile.depthRule,
-      dipStandard: dipStandard,
+    final judge = RepJudge(
+      depthJudge: depthJudgeFor(profile.depthRule, dipStandard: dipStandard),
+      movement: profile.movement,
+      geometry: geometry,
+      metersPerShortEdge: calibration.metersPerShortEdge,
+      poses: <PoseFrame?>[for (final item in evidence) item.pose],
+      plates: <PlateDetection?>[for (final item in evidence) item.plate],
+      judgeDepthAtLockout: profile.judgeDepthAtLockout,
     );
 
     // Per-frame pose evidence is collapsed once, independent of which point was
     // tracked: the skeleton overlay and the joint-angle charts need the body even
     // when the velocity came from a plate.
     final poseTrack = PoseTrackBuilder.build(
-      poses: <PoseFrame>[
-        for (final item in evidence)
-          if (item.pose != null) item.pose!,
-      ],
+      poses: rawPoses,
       geometry: geometry,
       trimStart: clip.trimStart,
     );
@@ -851,7 +698,7 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     // One motion series for the charts: the longest usable run is the one that
     // produced the set, and a chart split across runs would have false gaps.
     SignalRun? primaryRun;
-    for (final run in signal.analysableRuns) {
+    for (final run in (signal ?? bodySignal!).analysableRuns) {
       if (primaryRun == null || run.length > primaryRun.length) {
         primaryRun = run;
       }
@@ -863,62 +710,67 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
             trimStart: clip.trimStart,
           );
 
-    final drafts = <_RepDraft>[];
-    var discarded = 0;
+    final (fromPlate, discardedByPlate) = signal == null
+        ? (const <_RepDraft>[], 0)
+        : _draftReps(
+            signal,
+            clip: clip,
+            profile: profile,
+            judge: judge,
+            geometry: geometry,
+          );
+    // Half a rep is only worth showing when nothing saw the whole one.
+    final measured = <_RepDraft>[
+      for (final rep in fromPlate)
+        if (!rep.isPartial) rep,
+    ];
+    var discarded = discardedByPlate;
 
-    for (final run in signal.analysableRuns) {
-      final segments = _segmenter.segment(
-        run,
-        minimumAmplitudeMeters: profile.minimumAmplitudeMeters,
+    // A plate that swings out of the picture at the bottom leaves a hole exactly where the
+    // rep is. Those reps, and only those, are measured from the body instead. Each rep
+    // still comes from a single source.
+    final filled = <_RepDraft>[];
+    if (bodySignal != null) {
+      final (fromBody, discardedByBody) = _draftReps(
+        bodySignal,
+        clip: clip,
+        profile: profile,
+        judge: judge,
+        geometry: geometry,
       );
-      if (segments.isEmpty) {
-        continue;
-      }
-
-      final analysis = _metricsCalculator.compute(run: run, segments: segments);
-      discarded += analysis.discardedReps;
-
-      for (final repAnalysis in analysis.repAnalyses) {
-        final segment = repAnalysis.segment;
-        final depthFrame = profile.judgeDepthAtLockout
-            ? segment.endIndex
-            : segment.bottomIndex;
-        final frameIndex = _frameIndexAt(run, depthFrame);
-        final pose = frameIndex == null ? null : posesByFrame[frameIndex];
-
-        final judgement = pose == null
-            ? DepthJudgement.unknown(profile.depthRule)
-            : judge.judge(
-                bottomPose: pose,
-                geometry: geometry,
-                scaleMetersPerShortEdge: calibration.metersPerShortEdge,
-              );
-
-        drafts.add(
-          _RepDraft(
-            metrics: repAnalysis.metrics,
-            depth: judgement,
-            startOffset: _offset(
-              clip,
-              run.samples[segment.startIndex].timestamp,
-            ),
-            endOffset: _offset(clip, run.samples[segment.endIndex].timestamp),
-            barPath: repAnalysis.path,
-            trackingConfidence: _meanConfidence(
-              run,
-              segment.startIndex,
-              segment.endIndex,
-            ),
-            angles: _angleSummary(
-              run: run,
-              segment: segment,
-              posesByFrame: posesByFrame,
-              geometry: geometry,
-            ),
-          ),
+      final roms = <double>[
+        for (final rep in measured.isEmpty ? fromBody : measured)
+          rep.metrics.romMeters,
+      ]..sort();
+      final typicalRom = roms.isEmpty ? 0.0 : roms[roms.length ~/ 2];
+      for (final rep in fromBody) {
+        final overlaps = measured.any(
+          (other) => _overlap(rep, other) > _maximumRepOverlap,
         );
+        // Someone walking past makes the body points twitch. A real rep of the same set
+        // covers a comparable distance.
+        final isTwitch =
+            typicalRom > 0 &&
+            rep.metrics.romMeters < typicalRom * _minimumFilledRomShare;
+        if (!overlaps &&
+            !isTwitch &&
+            _plateCoverage(evidence, clip, rep) < _minimumPlateCoverageForRep) {
+          filled.add(rep);
+        }
+      }
+      if (measured.isEmpty) {
+        discarded += discardedByBody;
       }
     }
+    for (final rep in fromPlate) {
+      if (rep.isPartial && !filled.any((other) => _overlap(rep, other) > 0)) {
+        measured.add(rep);
+      }
+    }
+    final drafts = _withSetVelocityLoss(
+      <_RepDraft>[...measured, ...filled]
+        ..sort((a, b) => a.startOffset.compareTo(b.startOffset)),
+    );
 
     // Score only after every rep is known: tempo consistency is relative to the
     // set's median, so it cannot be computed one rep at a time.
@@ -946,6 +798,7 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
           endOffset: drafts[index].endOffset,
           barPath: drafts[index].barPath,
           quality: index < qualities.length ? qualities[index] : null,
+          checks: drafts[index].checks,
         ),
     ];
 
@@ -955,8 +808,10 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       reps: reps,
       metrics: Metrics.aggregate(reps.map((rep) => rep.metrics)),
       calibration: calibration,
-      trackedSource: signal.dominantSource,
-      coverage: signal.coverage,
+      trackedSource: (signal ?? bodySignal!).dominantSource,
+      // Frames that were measured one way or the other; a rep filled in from the body is
+      // not a gap.
+      coverage: math.max(signal?.coverage ?? 0, bodySignal?.coverage ?? 0),
       frameRate: plan.effectiveFrameRate,
       discardedReps: discarded,
       processedFrames: evidence.length,
@@ -966,6 +821,20 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       plateCandidates: plateCandidates,
       poseTrack: poseTrack,
       motionSeries: motionSeries,
+      bodyMeasuredReps: <int>[
+        if (usePlate)
+          for (var index = 0; index < drafts.length; index++)
+            if (filled.any(
+              (rep) => rep.startOffset == drafts[index].startOffset,
+            ))
+              index,
+      ],
+      cameraMovedReps: <int>[
+        for (var index = 0; index < drafts.length; index++)
+          if (_cameraTravel(evidence, clip, drafts[index]) >
+              _maximumCameraTravel)
+            index,
+      ],
     );
   }
 
@@ -994,48 +863,167 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     );
   }
 
-  /// Maps a run-local index to the source frame index.
-  static int? _frameIndexAt(SignalRun run, int runIndex) {
-    if (runIndex < 0 || runIndex >= run.samples.length) {
-      return null;
-    }
-    return run.samples[runIndex].frameIndex;
-  }
-
-  /// How far the detected plate travels across the clip, in short-edge units.
-  ///
-  /// Used to tell a real plate (which rides the load and therefore moves) from a
-  /// stationary saturated object that survives the colour and shape checks. Returns 0
-  /// when fewer than two detections exist, so a one-frame coincidence never qualifies.
-  static double _plateTravelFraction(
-    List<_FrameEvidence> evidence,
-    FrameGeometry geometry,
-  ) {
-    var minX = double.infinity;
-    var maxX = double.negativeInfinity;
-    var minY = double.infinity;
-    var maxY = double.negativeInfinity;
-    var count = 0;
-
+  static TrackingSignal? _signal(
+    List<_FrameEvidence> evidence, {
+    required FrameGeometry geometry,
+    required ScaleCalibration calibration,
+    required bool fromPlate,
+  }) {
+    final builder = SignalSampleBuilder(
+      geometry: geometry,
+      calibration: calibration,
+    );
+    final samples = <SignalSample>[];
     for (final item in evidence) {
-      final plate = item.plate;
-      if (plate == null) {
+      final point = fromPlate ? item.platePoint : item.bodyPoint;
+      if (point == null) {
         continue;
       }
-      count++;
-      if (plate.centerX < minX) minX = plate.centerX;
-      if (plate.centerX > maxX) maxX = plate.centerX;
-      if (plate.centerY < minY) minY = plate.centerY;
-      if (plate.centerY > maxY) maxY = plate.centerY;
+      final sample = builder.build(
+        point: point,
+        frameIndex: item.frameIndex,
+        timestamp: item.timestamp,
+        cameraOffsetY: item.camera.dy,
+      );
+      if (sample != null) {
+        samples.add(sample);
+      }
     }
+    return TrackingSignal.build(
+      samples: samples,
+      geometry: geometry,
+      calibration: calibration,
+      frameCount: evidence.length,
+    );
+  }
 
-    if (count < 2) {
-      return 0;
+  /// Segments, measures and judges every rep of one signal.
+  (List<_RepDraft>, int) _draftReps(
+    TrackingSignal signal, {
+    required VideoClip clip,
+    required AnalysisProfile profile,
+    required RepJudge judge,
+    required FrameGeometry geometry,
+  }) {
+    final posesByFrame = <int, PoseFrame>{
+      for (var i = 0; i < judge.poses.length; i++)
+        if (judge.poses[i] != null) i: judge.poses[i]!,
+    };
+    final drafts = <_RepDraft>[];
+    var discarded = 0;
+    for (final run in signal.analysableRuns) {
+      final segments = _segmenter.segment(
+        run,
+        minimumAmplitudeMeters: profile.minimumAmplitudeMeters,
+      );
+      if (segments.isEmpty) {
+        continue;
+      }
+      final analysis = _metricsCalculator.compute(run: run, segments: segments);
+      discarded += analysis.discardedReps;
+
+      for (final repAnalysis in analysis.repAnalyses) {
+        final segment = repAnalysis.segment;
+        drafts.add(
+          _RepDraft(
+            metrics: repAnalysis.metrics,
+            depth: judge.depth(run, segment),
+            isPartial: segment.isPartial,
+            checks: judge.checks(run, segment),
+            startOffset: _offset(clip, segment.startTimestamp),
+            endOffset: _offset(clip, segment.endTimestamp),
+            barPath: repAnalysis.path,
+            trackingConfidence: _meanConfidence(
+              run,
+              segment.startIndex,
+              segment.endIndex,
+            ),
+            angles: _angleSummary(
+              run: run,
+              segment: segment,
+              posesByFrame: posesByFrame,
+              geometry: geometry,
+            ),
+          ),
+        );
+      }
     }
+    return (drafts, discarded);
+  }
 
-    final dx = geometry.horizontal(maxX) - geometry.horizontal(minX);
-    final dy = geometry.vertical(maxY) - geometry.vertical(minY);
-    return dx > dy ? dx : dy;
+  /// Velocity loss against the fastest rep of the whole set.
+  ///
+  /// The calculator sees one run at a time, and a set is often several runs.
+  static List<_RepDraft> _withSetVelocityLoss(List<_RepDraft> drafts) {
+    var fastest = 0.0;
+    for (final draft in drafts) {
+      fastest = math.max(fastest, draft.metrics.meanConcentricVelocity);
+    }
+    if (fastest <= 0) {
+      return drafts;
+    }
+    return <_RepDraft>[
+      for (final draft in drafts)
+        draft.withMetrics(
+          draft.metrics.copyWith(
+            velocityLossPercent:
+                (1 - draft.metrics.meanConcentricVelocity / fastest).clamp(
+                  0.0,
+                  1.0,
+                ),
+          ),
+        ),
+    ];
+  }
+
+  /// Share of the shorter rep that both cover.
+  static double _overlap(_RepDraft a, _RepDraft b) {
+    final start = math.max(
+      a.startOffset.inMicroseconds,
+      b.startOffset.inMicroseconds,
+    );
+    final end = math.min(a.endOffset.inMicroseconds, b.endOffset.inMicroseconds);
+    final shorter = math.min(
+      (a.endOffset - a.startOffset).inMicroseconds,
+      (b.endOffset - b.startOffset).inMicroseconds,
+    );
+    return shorter <= 0 ? 0 : math.max(0, end - start) / shorter;
+  }
+
+  /// How far the camera moved during a rep, in short-edge units.
+  static double _cameraTravel(
+    List<_FrameEvidence> evidence,
+    VideoClip clip,
+    _RepDraft rep,
+  ) {
+    var travel = 0.0;
+    for (final item in evidence) {
+      final offset = _offset(clip, item.timestamp);
+      if (offset > rep.startOffset && offset <= rep.endOffset) {
+        travel += item.camera.step;
+      }
+    }
+    return travel;
+  }
+
+  static double _plateCoverage(
+    List<_FrameEvidence> evidence,
+    VideoClip clip,
+    _RepDraft rep,
+  ) {
+    var seen = 0;
+    var total = 0;
+    for (final item in evidence) {
+      final offset = _offset(clip, item.timestamp);
+      if (offset < rep.startOffset || offset > rep.endOffset) {
+        continue;
+      }
+      total++;
+      if (item.plate != null) {
+        seen++;
+      }
+    }
+    return total == 0 ? 0 : seen / total;
   }
 
   /// Mean tracked-point confidence across one rep.
@@ -1120,12 +1108,18 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     );
   }
 
-  /// Share of frames that must contain a plate point before the clip is measured from the
-  /// plate rather than the body.
-  ///
-  /// Half is deliberately generous: below that the plate signal has holes large enough to
-  /// lose a rep, and the body landmarks are the better bet.
-  static const double _minimumPlateCoverageForSignal = 0.5;
+  /// Time two reps may share before they are considered the same rep.
+  static const double _maximumRepOverlap = 0.3;
+
+  /// Camera movement during a rep above which its numbers are flagged. It is compensated,
+  /// but the perspective changed too.
+  static const double _maximumCameraTravel = 0.02;
+
+  /// Smallest body-measured rep, relative to the typical rep of the set.
+  static const double _minimumFilledRomShare = 0.5;
+
+  /// Plate visibility above which a rep the plate did not show is a body artefact.
+  static const double _minimumPlateCoverageForRep = 0.75;
 
   /// Fraction of frames that must contain a tracked point for a measurement to exist.
   ///
@@ -1231,28 +1225,56 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
   }
 }
 
-/// One frame's accumulated evidence, kept until calibration is known.
+/// What one decoded frame produced, before anything is decided about it.
+class _RawFrame {
+  const _RawFrame({
+    required this.timestamp,
+    required this.pose,
+    required this.candidates,
+    required this.camera,
+  });
+
+  final Duration timestamp;
+  final PoseFrame? pose;
+  final List<PlateDetection> candidates;
+  final CameraOffset camera;
+}
+
+/// One frame with the clip-level decisions applied.
 class _FrameEvidence {
   const _FrameEvidence({
     required this.frameIndex,
     required this.timestamp,
     required this.pose,
     required this.plate,
-    required this.point,
+    required this.camera,
     required this.bodyPoint,
   });
 
   final int frameIndex;
   final Duration timestamp;
+
+  /// Visible side of the body only.
   final PoseFrame? pose;
+
+  /// The lifted plate, when it was seen in this frame.
   final PlateDetection? plate;
 
-  /// The point the hybrid tracker chose, which may come from a plate.
-  final TrackedPoint? point;
+  final CameraOffset camera;
 
-  /// The landmark-only reading of the same frame, used when the plate turns out to be
-  /// stationary and cannot measure a rep.
   final TrackedPoint? bodyPoint;
+
+  TrackedPoint? get platePoint {
+    final found = plate;
+    return found == null
+        ? null
+        : TrackedPoint(
+            x: found.centerX,
+            y: found.centerY,
+            confidence: found.confidence,
+            source: TrackedPointSource.plate,
+          );
+  }
 }
 
 /// A measured rep before it is scored and made immutable.
@@ -1263,6 +1285,8 @@ class _RepDraft {
   const _RepDraft({
     required this.metrics,
     required this.depth,
+    required this.checks,
+    required this.isPartial,
     required this.startOffset,
     required this.endOffset,
     required this.barPath,
@@ -1270,8 +1294,25 @@ class _RepDraft {
     required this.angles,
   });
 
+  _RepDraft withMetrics(Metrics metrics) => _RepDraft(
+    metrics: metrics,
+    depth: depth,
+    checks: checks,
+    isPartial: isPartial,
+    startOffset: startOffset,
+    endOffset: endOffset,
+    barPath: barPath,
+    trackingConfidence: trackingConfidence,
+    angles: angles,
+  );
+
   final Metrics metrics;
   final DepthJudgement depth;
+  final List<LiftCheck> checks;
+
+  /// Whether the tracked point was missing for part of the ascent.
+  final bool isPartial;
+
   final Duration startOffset;
   final Duration endOffset;
   final List<BarPathPoint> barPath;

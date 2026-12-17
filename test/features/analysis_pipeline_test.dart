@@ -95,6 +95,10 @@ class SquatPoseEstimator implements PoseEstimator {
     const kneeY = 0.70;
     const ankleY = 0.92;
     const noseY = 0.10;
+    // The thigh keeps its length: as the hips drop, they travel back behind the knee.
+    const thigh = (kneeY - hipY) * 16 / 9;
+    final drop = (kneeY - hipY - depth) * 16 / 9;
+    final back = math.sqrt(math.max(0, thigh * thigh - drop * drop));
 
     return PoseFrame(
       timestamp: frame.timestamp,
@@ -112,8 +116,8 @@ class SquatPoseEstimator implements PoseEstimator {
           y: shoulderY + depth,
           confidence: 0.95,
         ),
-        Joint(name: JointNames.leftHip, x: 0.48, y: hipY + depth, confidence: 0.95),
-        Joint(name: JointNames.rightHip, x: 0.52, y: hipY + depth, confidence: 0.95),
+        Joint(name: JointNames.leftHip, x: 0.48 - back, y: hipY + depth, confidence: 0.95),
+        Joint(name: JointNames.rightHip, x: 0.52 - back, y: hipY + depth, confidence: 0.95),
         // Knees and ankles stay planted: the athlete squats, the floor does not.
         Joint(name: JointNames.leftKnee, x: 0.48, y: kneeY, confidence: 0.95),
         Joint(name: JointNames.rightKnee, x: 0.52, y: kneeY, confidence: 0.95),
@@ -143,8 +147,8 @@ class FixedPlateDetector implements PlateDetector {
   bool get isAvailable => true;
 
   @override
-  Future<PlateDetection?> detect(VideoFrame frame, {PlateRegion? region}) async =>
-      plate;
+  Future<PlateScan> scan(VideoFrame frame) async =>
+      PlateScan(candidates: <PlateDetection>[?plate]);
 }
 
 /// Plate detector that rides the bar through the same synthetic squat.
@@ -178,49 +182,22 @@ class SquatPlateDetector implements PlateDetector {
   bool get isAvailable => true;
 
   @override
-  Future<PlateDetection?> detect(VideoFrame frame, {PlateRegion? region}) async {
+  Future<PlateScan> scan(VideoFrame frame) async {
     final seconds =
         frame.timestamp.inMicroseconds / Duration.microsecondsPerSecond;
     final phase = (seconds % cycleSeconds) / cycleSeconds;
     final depth = travel * (0.5 - 0.5 * math.cos(2 * math.pi * phase));
 
-    return PlateDetection(
-      centerX: 0.5,
-      centerY: topY + depth,
-      radiusFraction: radiusFraction,
-      confidence: 0.9,
+    return PlateScan(
+      candidates: <PlateDetection>[
+        PlateDetection(
+          centerX: 0.5,
+          centerY: topY + depth,
+          radiusFraction: radiusFraction,
+          confidence: 0.9,
+        ),
+      ],
     );
-  }
-}
-
-/// Forwards to [inner] but drops any detection outside the marked region.
-///
-/// Models a real detector honouring the marker: the point of the region is that objects
-/// outside it stop being candidates.
-class RegionRespectingPlateDetector implements PlateDetector {
-  const RegionRespectingPlateDetector({required this.inner});
-
-  final PlateDetector inner;
-
-  @override
-  String get backendName => 'region(${inner.backendName})';
-
-  @override
-  bool get isAvailable => inner.isAvailable;
-
-  @override
-  Future<PlateDetection?> detect(VideoFrame frame, {PlateRegion? region}) async {
-    final detection = await inner.detect(frame, region: region);
-    if (detection == null || region == null) {
-      return detection;
-    }
-    return region.contains(
-      detection.centerX,
-      detection.centerY,
-      aspectRatio: frame.aspectRatio,
-    )
-        ? detection
-        : null;
   }
 }
 
@@ -525,9 +502,7 @@ void main() {
       final result = resultOf(
         await runToCompletion(
           buildPipeline(
-            plateDetector: const RegionRespectingPlateDetector(
-              inner: SquatPlateDetector(),
-            ),
+            plateDetector: const SquatPlateDetector(),
           ),
           setup: const AnalysisSetup(
             plateRegion: PlateRegion(
@@ -549,9 +524,7 @@ void main() {
       // the plate to avoid.
       final progress = await runToCompletion(
         buildPipeline(
-          plateDetector: const RegionRespectingPlateDetector(
-            inner: SquatPlateDetector(),
-          ),
+          plateDetector: const SquatPlateDetector(),
         ),
         setup: const AnalysisSetup(
           plateRegion: PlateRegion(

@@ -33,10 +33,10 @@ teaches the one thing the app cannot correct — how to film.
 | **Organised local storage** | `videos/<yyyy>/<MM>/<dd>/<timestamp>--<id>.mp4` + Hive metadata |
 | **CV seams** | `VideoFrameSource`, `AnalysisPipeline`, `VideoSamplingPlan` |
 | **Pose estimation** | MediaPipe BlazePose via ML Kit, normalised to our own joint vocabulary |
-| **Hybrid tracking** | Plate (bar) when clearly visible, body landmarks otherwise — never blended |
+| **Plate tracking** | Plates of any colour found by their rim and followed over the whole clip; phone tilt and movement compensated; body landmarks fill reps where the plate was out of view |
 | **Rep detection** | Hysteresis peak/valley segmentation, jitter- and pause-tolerant |
 | **Kinematics** | Mean & peak concentric velocity, ROM, eccentric velocity, pause, velocity loss |
-| **Depth judging** | Squat hip-crease-vs-knee and dip shoulder-vs-elbow, with tolerances |
+| **Rep judging** | Squat hip-vs-knee or dip shoulder-vs-elbow depth, lockout, and no downward movement, each with its reason |
 | **Path overlay** | Movement path drawn on the video, coloured by velocity zone |
 | **Auto-trim** | Applies the detected set on analysis completion (setting-controlled), 1.5 s lead-in / 1.0 s lead-out, one-tap undo |
 | **Fine-tune** | Draggable two-handle timeline with a **live frame preview while dragging**, one-frame nudge buttons, "use detected set", frame-snapped, non-destructive |
@@ -45,7 +45,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Plate as the reference** | A detected plate outranks every body-derived scale, and is offered for confirmation with the frame it was found in |
 | **Plate confirmation** | Ring drawn on the stored still; pick which plate or switch diameter (450/400/350/325/250 mm) and every metric is re-derived instantly |
 | **Setup before the run** | Plate size, plate on/off and trim-to-the-set are chosen before analysing, so the first numbers shown are already corrected |
-| **Manual plate marking** | Circle the plate on the video; detection is confined to that circle and its follow window, and velocity is measured from that object only |
+| **Manual plate marking** | Circle the plate on the video; only a plate that passes through that circle is tracked, and velocity is measured from that object only |
 | **Rotation-correct display and geometry** | Portrait clips (landscape coded frame plus a 90° flag) are no longer stretched in the player, the trim preview or the analysis geometry |
 | **Athlete parameters** | Height, bodyweight, name and experience editable in Settings and offered during onboarding |
 | **Per-rep verdicts** | Green pass / red fail / amber unclear chips with margins, tappable to seek |
@@ -62,7 +62,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Onboarding teaches filming** | Side-vs-front diagram plus the three setup rules, before any numbers are shown |
 | **RPE preferences** | Estimation can be switched off entirely; reps-in-reserve is independently toggleable |
 | **Repository decode cache** | `LiftSet` rows are decoded once per change instead of once per read, with count-based invalidation for out-of-band writes |
-| Tests | 456 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity |
+| Tests | 485 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity |
 
 See [Roadmap](#roadmap) for what is deliberately left for a later phase.
 
@@ -167,12 +167,13 @@ lib/
     ├── tracking/       camera, capture, media library, CV seams
     │   ├── domain/     capture profiles, probe/picker contracts, use cases,
     │   │              analysis/  frame_geometry, scale_calibration,
-    │   │                         tracked_point, tracking_strategy, plate_detector,
+    │   │                         tracked_point, tracking_strategy, plate_track,
+    │   │                         plate_perspective, camera_motion, body_side,
     │   │                         tracking_signal, rep_segmentation,
-    │   │                         rep_metrics_calculator, depth_judge,
+    │   │                         rep_metrics_calculator, depth_judge, rep_judge,
     │   │                         analysis_profile, analysis_result
     │   ├── data/       video probe, image_picker, ML Kit pose, FFmpeg frames,
-    │   │              colour plate detector, pipeline/local_analysis_pipeline
+    │   │              rim plate detector, pipeline/local_analysis_pipeline
     │   ├── application/ capture + import + analysis controllers, provider graph
     │   └── presentation/ record/, player/, library/, analysis/, tracking_screen
     ├── analysis/       set breakdown, velocity zones
@@ -235,8 +236,11 @@ flutter test
 * `test/domain/frame_geometry_test.dart` (in `tracking_math_test.dart`) — aspect correction, plate/body/torso calibration.
 * `test/domain/rep_segmentation_test.dart` — jitter, pauses, partial reps, variable frame rate, spike rejection.
 * `test/domain/rep_metrics_test.dart` — velocity against analytic answers, ROM, pause, glitch discarding.
-* `test/domain/tracking_strategy_test.dart` — landmark chains, hybrid plate locking with hysteresis, depth judges.
-* `test/domain/plate_detector_test.dart` — synthetic images: circularity, aspect, size bounds, false positives.
+* `test/domain/tracking_strategy_test.dart` — landmark chains and depth judges.
+* `test/domain/plate_track_test.dart` — following the moving plate past scenery and gaps, phone tilt.
+* `test/domain/camera_motion_test.dart` — a moved phone versus a large moving plate.
+* `test/domain/rep_judge_test.dart`, `rep_verdict_test.dart` — depth, lockout and drop calls, and how they combine.
+* `test/domain/plate_detector_test.dart` — synthetic images: black, iron, coloured and cut-off plates against clutter.
 * `test/features/analysis_pipeline_test.dart` — end to end with fake frames/pose, including failure modes.
 * `test/domain/set_window_detector_test.dart` — set grouping, buffer clamping, "nothing worth trimming".
 
@@ -248,6 +252,20 @@ flutter test
 * `test/features/export_test.dart` — RFC 4180 quoting, BOM, row limits, depth columns, and the FFmpeg filter string.
 * `test/features/movement_config_test.dart` — all six lifts have a profile, a filming guide, an amplitude floor and an MVT, and the landmark chains match each movement's depth rule.
 * `test/widgets/app_empty_state_test.dart` — design-system widget behaviour.
+
+### Checking against real videos
+
+`tool/evaluate_examples.dart` runs the shipping analysis over the clips in `examples/` on a
+desktop. Frames and poses have to be prepared once (needs `ffmpeg` and `pip install mediapipe`):
+
+```sh
+for f in examples/*.mp4; do n=$(basename "$f" .mp4); mkdir -p /tmp/ev/frames/$n /tmp/ev/pose
+  ffmpeg -i "$f" -vf "fps=30,scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'" -q:v 3 /tmp/ev/frames/$n/frame_%05d.jpg; done
+python3 tool/extract_poses.py /tmp/ev .
+dart run tool/evaluate_examples.dart /tmp/ev/frames /tmp/ev/pose full
+```
+
+MediaPipe stands in for ML Kit here, so joint positions differ slightly from the phone.
 
 Repositories depend on `JsonKeyValueStore`, and `VideoStorage`/`VideoProbeService`/`MediaPickerService` are interfaces, so the media workflows are tested against fakes without platform channels or temp directories.
 
@@ -297,8 +315,8 @@ exported video; trimming itself stays metadata-based (see below).
 * **Short-edge coordinate space** — landmarks are normalised per-axis, so a single "pixels per metre" is meaningless on a non-square frame. `FrameGeometry` converts to a short-edge plane where one scale factor is valid in every direction.
 * **Hysteresis over threshold-crossing for rep detection** — a threshold turns keypoint jitter and a mid-rep grind into phantom reps. Requiring the signal to retrace a fraction of the current swing makes jitter invisible and keeps a grind as one phase.
 * **Peak velocity is a percentile, not a maximum** — one misdetected landmark otherwise defines the peak, and every velocity-loss comparison downstream is made against it.
-* **Never splice two trackers into one signal** — a plate centre and a shoulder midpoint have different offsets. The hybrid tracker reports its source per sample and the signal splits into runs, so a rep that spans a switch is dropped rather than reported with a fabricated velocity. The pipeline therefore commits to one source per clip, chosen from coverage, instead of alternating frame by frame.
-* **Pointing beats guessing** — every colour/shape plate detector is wrong sometimes, because a knee sleeve and a plate are both saturated and round. The athlete can circle the plate instead: the detector is then confined to that circle and its follow window, and velocity comes from that object alone. When they have said "this is the load", falling back to a shoulder midpoint would answer a different question.
+* **Never splice two trackers into one signal** — a plate centre and a shoulder midpoint have different offsets. Each rep is therefore measured from exactly one of them.
+* **Pointing beats guessing** — every automatic choice is wrong sometimes, because a second bar may be moving in the background. The athlete can circle the plate instead: only a plate passing through that circle is tracked, and velocity comes from that object alone. When they have said "this is the load", falling back to a shoulder midpoint would answer a different question.
 * **A plate that does not move is not a rep** — committing to the plate means a wrong detection produces a flat line and zero reps. Every frame keeps its landmark-only reading as well, so when the plate signal has no reps the body is measured from data already in hand: no re-decode, no second model run.
 * **Scale may be a guess, the body may not** — a clip with no plate and no usable height still gets an *assumed* scale, clearly marked unverified, because a measurement the athlete can correct beats a refusal. A clip where almost no pose was found fails instead, with filming advice, because there is nothing to measure.
 * **Depth and velocity are independent** — a plate gives excellent velocity and says nothing about hip position. The app reports "0.62 m/s, depth unclear" rather than inferring one from the other.

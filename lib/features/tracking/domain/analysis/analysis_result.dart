@@ -39,6 +39,8 @@ class AnalysisResult {
     this.plateCandidates = const <PlateReference>[],
     this.poseTrack = PoseTrack.empty,
     this.motionSeries = const <MotionSample>[],
+    this.bodyMeasuredReps = const <int>[],
+    this.cameraMovedReps = const <int>[],
   });
 
   final VideoClip clip;
@@ -69,7 +71,7 @@ class AnalysisResult {
   final int processedFrames;
   final Duration elapsed;
 
-  /// Pose/detector backend names, e.g. `mlkit-pose + colour-plate`.
+  /// Pose/detector backend names, e.g. `mlkit-pose + rim-plate`.
   final String backendName;
 
   /// The plate the app proposes to use as its ruler, when one was found.
@@ -92,6 +94,13 @@ class AnalysisResult {
 
   /// Per-frame tracked-point position and velocity, for the signal chart.
   final List<MotionSample> motionSeries;
+
+  /// Reps of a plate-tracked set that had to be measured from the body, because the plate
+  /// was out of the picture.
+  final List<int> bodyMeasuredReps;
+
+  /// Reps during which the phone was moved.
+  final List<int> cameraMovedReps;
 
   int get repCount => reps.length;
 
@@ -224,6 +233,19 @@ class AnalysisResult {
     if (failed > 0) {
       notes.add('$failed rep(s) did not reach the depth rule.');
     }
+    for (final kind in LiftCheckKind.values) {
+      final broken = <int>[
+        for (final rep in reps)
+          if (rep.checks.any(
+            (check) =>
+                check.kind == kind && check.status == DepthStatus.failed,
+          ))
+            rep.index,
+      ];
+      if (broken.isNotEmpty) {
+        notes.add('${kind.label}: not met on ${_repList(broken)}.');
+      }
+    }
 
     return notes;
   }
@@ -245,12 +267,22 @@ class AnalysisResult {
           'plate size to make these numbers exact.',
     if (coverage < 0.6)
       'The athlete was only tracked in ${(coverage * 100).round()}% of frames.',
+    if (bodyMeasuredReps.isNotEmpty)
+      'The plate left the picture during ${_repList(bodyMeasuredReps)}, so the body was '
+          'measured instead. Velocity there is less accurate.',
+    if (cameraMovedReps.isNotEmpty)
+      'The phone moved during ${_repList(cameraMovedReps)}. Treat those numbers as '
+          'approximate.',
     if (discardedReps > 0)
       '$discardedReps rep(s) were discarded as tracking glitches.',
     if (frameRate > 0 && frameRate < 24)
       'Analysed at ${frameRate.toStringAsFixed(0)} fps — peak velocity may be '
           'underestimated.',
   ];
+
+  static String _repList(List<int> indices) =>
+      '${indices.length == 1 ? 'rep' : 'reps'} '
+      '${indices.map((index) => index + 1).join(', ')}';
 
   /// Returns a copy with selected fields replaced.
   AnalysisResult copyWith({
@@ -279,6 +311,8 @@ class AnalysisResult {
       plateCandidates: plateCandidates ?? this.plateCandidates,
       poseTrack: poseTrack ?? this.poseTrack,
       motionSeries: motionSeries ?? this.motionSeries,
+      bodyMeasuredReps: bodyMeasuredReps,
+      cameraMovedReps: cameraMovedReps,
     );
   }
 
@@ -383,6 +417,7 @@ class AnalysisResult {
         metersPerShortEdge: scale,
         source: ScaleSource.plate,
         confidence: reference.confidence,
+        perspective: calibration.perspective,
       ),
       metrics: _scaledMetrics(metrics, factor),
       reps: <Rep>[

@@ -46,7 +46,7 @@ class AnalysisSetup {
   /// plate". It narrows the detector to that window and makes the plate the only velocity
   /// source — see [tracksPlateManually] and [requiresPlateVelocity].
   ///
-  /// `null` leaves detection entirely to the colour heuristic.
+  /// `null` leaves detection entirely to the automatic search.
   final PlateRegion? plateRegion;
 
   /// Whether the athlete marked the plate themselves.

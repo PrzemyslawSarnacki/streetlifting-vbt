@@ -23,7 +23,18 @@ enum DepthRule {
   chinOverBar,
   chestToBar,
   upperArmBelowElbow,
-  none,
+  none;
+
+  /// Name shown next to a verdict.
+  String get label => switch (this) {
+    DepthRule.hipCreaseBelowKnee => 'Hip below knee',
+    DepthRule.barToChest => 'Bar to chest',
+    DepthRule.fullLockout => 'Lockout',
+    DepthRule.chinOverBar => 'Chin over bar',
+    DepthRule.chestToBar => 'Chest to bar',
+    DepthRule.upperArmBelowElbow => 'Dip depth',
+    DepthRule.none => 'Depth',
+  };
 }
 
 /// A movement the app can track, judge and log.

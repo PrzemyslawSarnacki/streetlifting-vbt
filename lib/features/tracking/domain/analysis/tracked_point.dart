@@ -1,5 +1,5 @@
 import '../../../../core/constants/tracking_constants.dart';
-import 'plate_region.dart';
+import 'gray_image.dart';
 import 'video_frame.dart';
 
 /// The point whose vertical motion defines the lift's velocity.
@@ -117,16 +117,24 @@ class PlateDetection {
   }
 }
 
-/// Contract for finding a barbell plate in a frame.
+/// Everything one frame contributes to plate tracking.
+class PlateScan {
+  const PlateScan({required this.candidates, this.thumbnail});
+
+  static const PlateScan empty = PlateScan(candidates: <PlateDetection>[]);
+
+  /// Every plausible circle, strongest first. Most are not the lifted plate.
+  final List<PlateDetection> candidates;
+
+  /// Small greyscale copy of the frame, used to measure camera movement.
+  final GrayImage? thumbnail;
+}
+
+/// Contract for finding plate candidates in one frame.
 ///
-/// Deliberately separate from [PoseEstimator] and from the tracking strategy:
-/// plate detection is the component most likely to be replaced by a trained
-/// model later, and it must be swappable without touching pose or segmentation
-/// code.
-///
-/// Implementations should return `null` rather than a low-confidence guess. The
-/// hybrid tracker treats every returned detection as a claim that a plate is
-/// present, and a wrong claim is more damaging than a miss.
+/// A detector answers "which circles are here?", not "which one is the load?". A plate on
+/// a rack and a plate on the bar look identical in a still, so that decision belongs to
+/// `PlateTrackBuilder`, which sees the whole clip.
 abstract interface class PlateDetector {
   /// Human-readable backend, surfaced in the analysis diagnostics.
   String get backendName;
@@ -134,10 +142,9 @@ abstract interface class PlateDetector {
   /// Whether this detector can run in the current build.
   bool get isAvailable;
 
-  /// Finds the primary plate in [frame], or `null`.
+  /// Finds every plate-like circle in [frame].
   ///
-  /// [region] narrows the search to a circle the athlete marked. Implementations that can
-  /// honour it must not return anything centred outside that circle: the whole point of the
-  /// marker is to exclude the objects the athlete has already rejected.
-  Future<PlateDetection?> detect(VideoFrame frame, {PlateRegion? region});
+  /// Calls may overlap. Implementations must read the frame file before their first
+  /// asynchronous gap, because it may be gone afterwards.
+  Future<PlateScan> scan(VideoFrame frame);
 }

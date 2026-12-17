@@ -8,7 +8,7 @@ import '../../../domain/entities/app_settings.dart';
 import '../../../domain/entities/exercise.dart';
 import '../../../domain/entities/video_clip.dart';
 import '../data/image_picker_media_picker_service.dart';
-import '../data/colour_plate_detector.dart';
+import '../data/circle_plate_detector.dart';
 import '../data/ffmpeg_poster_frame_service.dart';
 import '../data/ffmpeg_video_frame_source.dart';
 import '../data/mlkit_pose_estimator.dart';
@@ -163,7 +163,7 @@ final videoFrameSourceProvider = Provider<VideoFrameSource>(
 
 /// Finds a barbell plate, when the movement and footage allow it.
 final plateDetectorProvider = Provider<PlateDetector>(
-  (ref) => ColourPlateDetector(logger: ref.watch(appLoggerProvider)),
+  (ref) => CirclePlateDetector(logger: ref.watch(appLoggerProvider)),
 );
 
 /// Extracts a still from a clip, used for the plate confirmation and library thumbnails.

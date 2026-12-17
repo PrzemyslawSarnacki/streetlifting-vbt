@@ -45,8 +45,9 @@ class DepthBreakdown extends StatelessWidget {
         const SizedBox(height: AppSpacing.md),
         Text(
           judged.isEmpty
-              ? 'No rep could be judged for depth — the video may not have shown '
-                    'your hips and knees clearly.'
+              ? reps.map((rep) => rep.depth.note).nonNulls.firstOrNull ??
+                    'No rep could be judged for depth. The video may not have shown '
+                        'the joints clearly.'
               : '$passed of ${judged.length} judged '
                     '${judged.length == 1 ? 'rep' : 'reps'} reached depth.',
           style: textTheme.bodySmall,
@@ -121,7 +122,7 @@ class _MarginList extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final isShort = worst.marginMeters < 0;
+    final isShort = !worst.rep.depth.isPassed;
     final colour = isShort ? AppColors.danger : AppColors.success;
     final magnitude =
         '${Formatters.centimetres(worst.marginMeters.abs())} ${Formatters.centimetresUnit}';
@@ -138,6 +139,8 @@ class _MarginList extends StatelessWidget {
           child: Text(
             isShort
                 ? 'Closest miss: ${worst.rep.index + 1} was $magnitude short of depth.'
+                : worst.marginMeters <= 0
+                ? 'Tightest rep: ${worst.rep.index + 1} was right at the line.'
                 : 'Tightest rep: ${worst.rep.index + 1} cleared depth by $magnitude.',
             style: textTheme.labelSmall,
           ),
