@@ -161,7 +161,8 @@ class AmplitudeRepSegmenter implements RepSegmenter {
       minimumAmplitudeMeters,
       RepDetection.minimumAmplitudeMeters,
     );
-    final hysteresis = minimumAmplitude * RepDetection.reversalHysteresisFraction;
+    final hysteresis =
+        minimumAmplitude * RepDetection.reversalHysteresisFraction;
 
     final turnarounds = _withoutInterruptions(
       run.positionsMeters,
@@ -296,10 +297,10 @@ class AmplitudeRepSegmenter implements RepSegmenter {
   bool _acceptTurn(SignalRun run, List<int> turnarounds, int index) {
     if (turnarounds.isNotEmpty) {
       final last = turnarounds.last;
-      final separation = (run.samples[index].timestamp -
-              run.samples[last].timestamp)
-          .inMilliseconds
-          .abs();
+      final separation =
+          (run.samples[index].timestamp - run.samples[last].timestamp)
+              .inMilliseconds
+              .abs();
       if (separation < RepDetection.minimumTurnaroundSeparationMs) {
         return false;
       }
@@ -350,12 +351,20 @@ class AmplitudeRepSegmenter implements RepSegmenter {
 
       // Trim standing still off both ends of each phase. Both conditions matter: a slow
       // start is part of the rep, and cutting it would inflate the mean velocity.
+      //
+      // Each edge is also held to the movement that actually crosses the phase: the
+      // ascent cannot start before the continuous rise that reaches the top. Without
+      // that, a long wait joins the rep: before a deadlift the bar can sit on the floor
+      // for fifteen seconds with its lowest point anywhere in that wait, and trimming
+      // forward from there stopped at the first wobble, made the pull longer than any
+      // rep, and dropped it.
       final velocities = run.velocitiesMps;
       bool isStill(int index) =>
           velocities[index].abs() < RepDetection.stillVelocity;
       final band = amplitude * RepDetection.arrivalBandFraction;
       final low = positions[bottomIndex] + band;
       final high = positions[nextTurn] - band;
+
       var ascentStart = bottomIndex;
       while (ascentStart + 1 < nextTurn &&
           positions[ascentStart + 1] <= low &&
@@ -368,18 +377,74 @@ class AmplitudeRepSegmenter implements RepSegmenter {
           isStill(lockout - 1)) {
         lockout--;
       }
-      var arrival = bottomIndex;
-      while (arrival - 1 > previousTurn &&
-          positions[arrival - 1] <= low &&
-          isStill(arrival - 1)) {
-        arrival--;
+      // The rise that reaches the top: from the last sample at the bottom, back
+      // through every sample that was already moving up.
+      final topReached = _firstIndex(
+        bottomIndex + 1,
+        nextTurn,
+        (i) => positions[i] >= high,
+        orElse: nextTurn,
+      );
+      var riseStart = _lastIndex(
+        bottomIndex,
+        topReached - 1,
+        (i) => positions[i] <= low,
+        orElse: bottomIndex,
+      );
+      while (riseStart - 1 >= bottomIndex &&
+          velocities[riseStart - 1] >= RepDetection.stillVelocity) {
+        riseStart--;
       }
-      var descentStart = previousTurn;
-      final startHigh = positions[previousTurn] - band;
-      while (descentStart + 1 < arrival &&
-          positions[descentStart + 1] >= startHigh &&
-          isStill(descentStart + 1)) {
-        descentStart++;
+      // The last still sample is where the rise begins, as in the trim above.
+      if (riseStart - 1 >= bottomIndex) {
+        riseStart--;
+      }
+      if (riseStart > ascentStart && riseStart < lockout) {
+        ascentStart = riseStart;
+      }
+
+      // A lift that starts at the bottom (a deadlift, a dead hang) has no descent: the
+      // rep begins with the ascent.
+      var arrival = ascentStart;
+      var descentStart = ascentStart;
+      if (previousTurn < bottomIndex) {
+        arrival = bottomIndex;
+        while (arrival - 1 > previousTurn &&
+            positions[arrival - 1] <= low &&
+            isStill(arrival - 1)) {
+          arrival--;
+        }
+        descentStart = previousTurn;
+        final startHigh = positions[previousTurn] - band;
+        while (descentStart + 1 < arrival &&
+            positions[descentStart + 1] >= startHigh &&
+            isStill(descentStart + 1)) {
+          descentStart++;
+        }
+        // The fall that reaches the bottom, as for the rise: a long hold at the top
+        // is not part of the descent.
+        final bottomReached = _firstIndex(
+          previousTurn + 1,
+          bottomIndex,
+          (i) => positions[i] <= low,
+          orElse: bottomIndex,
+        );
+        var fallStart = _lastIndex(
+          previousTurn,
+          bottomReached - 1,
+          (i) => positions[i] >= startHigh,
+          orElse: previousTurn,
+        );
+        while (fallStart - 1 >= previousTurn &&
+            velocities[fallStart - 1] <= -RepDetection.stillVelocity) {
+          fallStart--;
+        }
+        if (fallStart - 1 >= previousTurn) {
+          fallStart--;
+        }
+        if (fallStart > descentStart && fallStart < arrival) {
+          descentStart = fallStart;
+        }
       }
 
       final concentricMs =
@@ -403,13 +468,15 @@ class AmplitudeRepSegmenter implements RepSegmenter {
           bottomTimestamp: run.samples[ascentStart].timestamp,
           endTimestamp: run.samples[lockout].timestamp,
           // No descent and no hold before the ascent: the run simply starts here.
-          isBottomUnseen: cursor == 0 &&
+          isBottomUnseen:
+              cursor == 0 &&
               ascentStart <
                   (run.samples.first.frameIndex <=
                           RepDetection.minimumSamplesAtBottom
                       ? RepDetection.minimumSamplesAtBottom
                       : RepDetection.minimumSamplesAtBottomMidClip),
-          isCutShort: nextTurn >= run.length - 2 &&
+          isCutShort:
+              nextTurn >= run.length - 2 &&
               run.velocitiesMps.last > RepDetection.movingAtEdgeVelocity,
         ),
       );
@@ -422,12 +489,46 @@ class AmplitudeRepSegmenter implements RepSegmenter {
     return reps;
   }
 
+  /// First index in `[from, to]` where [test] holds, or [orElse].
+  static int _firstIndex(
+    int from,
+    int to,
+    bool Function(int index) test, {
+    required int orElse,
+  }) {
+    for (var i = from; i <= to; i++) {
+      if (test(i)) {
+        return i;
+      }
+    }
+    return orElse;
+  }
+
+  /// Last index in `[from, to]` where [test] holds, or [orElse].
+  static int _lastIndex(
+    int from,
+    int to,
+    bool Function(int index) test, {
+    required int orElse,
+  }) {
+    for (var i = to; i >= from; i--) {
+      if (test(i)) {
+        return i;
+      }
+    }
+    return orElse;
+  }
+
   /// Whether the turnaround at [cursor] is a local minimum.
   ///
   /// Uses the neighbouring turnarounds (not a fixed window) so a rep whose bottom
   /// is flat — a paused squat — is still recognised: the flat bottom collapses to a
   /// single turnaround, and it is lower than both neighbours.
-  static bool _isValley(List<double> positions, List<int> turnarounds, int cursor) {
+  static bool _isValley(
+    List<double> positions,
+    List<int> turnarounds,
+    int cursor,
+  ) {
     final value = positions[turnarounds[cursor]];
     final previous = cursor > 0 ? positions[turnarounds[cursor - 1]] : null;
     final next = cursor + 1 < turnarounds.length

@@ -22,7 +22,8 @@ void main() {
     final run = buildRun(
       sampleCount: sampleCount,
       frameRate: frameRate,
-      positionAt: (index) => squatPositionAt(
+      positionAt: (index) =>
+          squatPositionAt(
             index / frameRate,
             cycleSeconds: cycleSeconds,
             romMeters: romMeters,
@@ -75,13 +76,19 @@ void main() {
       final noisy = segmentSquats(reps: 3, noiseAmplitude: 0.01);
 
       expect(noisy, hasLength(clean.length));
-      expect(noisy.first.bottomTimestamp.inMilliseconds,
-          closeTo(clean.first.bottomTimestamp.inMilliseconds, 100));
+      expect(
+        noisy.first.bottomTimestamp.inMilliseconds,
+        closeTo(clean.first.bottomTimestamp.inMilliseconds, 100),
+      );
     });
 
     test('rejects movement below the amplitude floor', () {
       // 0.05 m travel with a 0.2 m threshold is postural sway, not a rep.
-      final reps = segmentSquats(reps: 3, romMeters: 0.05, minimumAmplitude: 0.2);
+      final reps = segmentSquats(
+        reps: 3,
+        romMeters: 0.05,
+        minimumAmplitude: 0.2,
+      );
 
       expect(reps, isEmpty);
     });
@@ -117,8 +124,7 @@ void main() {
       final reps = segmentSquats(reps: 1, cycleSeconds: 6);
 
       expect(reps, hasLength(1));
-      expect(reps.single.concentricDuration.inMilliseconds,
-          greaterThan(2500));
+      expect(reps.single.concentricDuration.inMilliseconds, greaterThan(2500));
     });
 
     test('drops a phase longer than the maximum', () {
@@ -171,16 +177,14 @@ void main() {
                 : 0),
       );
 
-      expect(
-        segmenter.segment(run, minimumAmplitudeMeters: 0.1),
-        hasLength(1),
-      );
+      expect(segmenter.segment(run, minimumAmplitudeMeters: 0.1), hasLength(1));
     });
 
     test('marks a rep whose bottom was never seen', () {
       final run = buildRun(
         sampleCount: 50,
-        positionAt: (index) => squatPositionAt((1.6 + index / 30).clamp(0, 2.99)),
+        positionAt: (index) =>
+            squatPositionAt((1.6 + index / 30).clamp(0, 2.99)),
       );
       final reps = segmenter.segment(run, minimumAmplitudeMeters: 0.2);
 
@@ -203,9 +207,41 @@ void main() {
 
     test('uses the highest absolute amplitude floor', () {
       // Passing a tiny threshold must still respect the global minimum.
-      final reps = segmentSquats(reps: 3, romMeters: 0.02, minimumAmplitude: 0.001);
+      final reps = segmentSquats(
+        reps: 3,
+        romMeters: 0.02,
+        minimumAmplitude: 0.001,
+      );
 
       expect(reps, isEmpty);
+    });
+  });
+
+  group('AmplitudeRepSegmenter on a lift that starts at the bottom', () {
+    test('finds a deadlift pull after a long wait on the floor', () {
+      // 15 s bent over the bar: it rocks a centimetre either way, and its lowest
+      // point comes early, at 2 s. Then one 0.55 m pull, a hold, and the lowering.
+      double floor(double t) =>
+          0.01 * math.sin(2 * math.pi * t) -
+          0.02 * math.max(0, 1 - (t - 2).abs() / 0.5);
+      double smooth(double x) => x * x * (3 - 2 * x);
+      final run = buildRun(
+        sampleCount: 600,
+        positionAt: (index) {
+          final t = index / 30;
+          if (t < 15) return floor(t);
+          if (t < 16.2) return 0.55 * smooth((t - 15) / 1.2);
+          if (t < 17.2) return 0.55;
+          if (t < 18.2) return 0.55 * (1 - smooth(t - 17.2));
+          return 0;
+        },
+      );
+
+      final rep = segmenter.segment(run, minimumAmplitudeMeters: 0.19).single;
+
+      expect(rep.bottomTimestamp.inMilliseconds, closeTo(15000, 250));
+      expect(rep.concentricDuration.inMilliseconds, lessThan(1600));
+      expect(rep.amplitudeMeters, closeTo(0.575, 0.02));
     });
   });
 }
