@@ -24,7 +24,8 @@ class RepJudge {
     required this.poses,
     required this.plates,
     this.judgeDepthAtLockout = false,
-  }) : _limbLengths = _usualLimbLengths(depthJudge.rule, poses, geometry);
+  }) : _limbLengths = _usualLimbLengths(depthJudge.rule, poses, geometry),
+       _fullLengths = _fullBoneLengths(depthJudge.rule, poses, geometry);
 
   final DepthJudge depthJudge;
   final MovementPattern movement;
@@ -39,6 +40,10 @@ class RepJudge {
   final List<PlateDetection?> plates;
 
   final Map<String, double> _limbLengths;
+
+  /// Length of the judged bone and of the torso when they lie flat to the camera, per
+  /// side; see [_rebuilt].
+  final Map<String, double> _fullLengths;
 
   // ---------------------------------------------------------------------------
   // Depth
@@ -67,20 +72,45 @@ class RepJudge {
     var hidden = 0;
     for (final frame in window) {
       final pose = poses[frame];
-      if (pose == null || !_isBelievable(pose)) {
+      final skeleton = pose == null ? _Skeleton.broken : _skeleton(pose);
+      if (pose == null || skeleton == _Skeleton.broken) {
         continue;
       }
       if (_isBehindPlate(pose, plates[frame])) {
         hidden++;
         continue;
       }
-      final judgement = depthJudge.judge(
+      DepthJudgement judgeOf(PoseFrame pose) => depthJudge.judge(
         bottomPose: pose,
         geometry: geometry,
         scaleMetersPerShortEdge: metersPerShortEdge,
       );
-      if (judgement.confidence > 0) {
-        judgements.add((frame, judgement));
+      if (skeleton == _Skeleton.believable) {
+        final judgement = judgeOf(pose);
+        if (judgement.confidence > 0) {
+          judgements.add((frame, judgement));
+        }
+        continue;
+      }
+
+      // The judged bone looks short. At the bottom of a deep dip the upper arm hides the
+      // shoulder, and the model then draws it on the arm next to the elbow: the margin
+      // shrinks towards zero. Such a frame can hide depth but cannot invent it, so it may
+      // prove a pass and nothing else. The shoulder is also rebuilt from the elbow and
+      // the hip, which keep their place, and from the bones' lengths, which do not change.
+      final witnesses = <DepthJudgement>[
+        if (skeleton == _Skeleton.foreshortened) judgeOf(pose),
+        if (_rebuilt(pose) case final rebuilt?) _discounted(judgeOf(rebuilt)),
+      ].where(
+        (judgement) =>
+            judgement.confidence > 0 &&
+            depthJudge.statusFor(judgement.marginMeters) == DepthStatus.passed,
+      );
+      if (witnesses.isNotEmpty) {
+        judgements.add((
+          frame,
+          witnesses.reduce((a, b) => a.marginMeters >= b.marginMeters ? a : b),
+        ));
       }
     }
 
@@ -91,34 +121,43 @@ class RepJudge {
 
     // Consecutive believable frames only: a median across a hole would mix the skeleton
     // before the model lost the athlete with the one after.
+    //
+    // A joint cannot jump either, so a jump also ends a stretch. A short stretch with a
+    // jump at both ends is the model guessing (a hip that leapt onto the rack and back)
+    // and is dropped, while the frames around it still count.
+    final checksJumps = rule != DepthRule.fullLockout;
     final stretches = <List<DepthJudgement>>[];
+    final jumpedInto = <bool>[];
     var previous = -2;
+    var jumps = 0;
     for (final (frame, judgement) in judgements) {
-      if (frame != previous + 1) {
+      final jumped = checksJumps &&
+          frame == previous + 1 &&
+          (judgement.marginMeters - stretches.last.last.marginMeters).abs() >
+              DepthTolerances.maximumMarginStepMeters;
+      if (jumped) {
+        jumps++;
+        final island = stretches.last;
+        if (jumpedInto.last && island.length < DepthTolerances.guessedIslandFrames) {
+          stretches.removeLast();
+          jumpedInto.removeLast();
+        }
+      }
+      if (frame != previous + 1 || jumped) {
         stretches.add(<DepthJudgement>[]);
+        jumpedInto.add(jumped);
       }
       stretches.last.add(judgement);
       previous = frame;
     }
     stretches.removeWhere((stretch) => stretch.length < 3);
     if (stretches.isEmpty) {
-      return DepthJudgement.unknown(rule, note: lostNote);
-    }
-
-    // A joint cannot jump; a skeleton that does is being guessed.
-    if (rule != DepthRule.fullLockout) {
-      final steps = <double>[
-        for (final stretch in stretches)
-          for (var i = 1; i < stretch.length; i++)
-            (stretch[i].marginMeters - stretch[i - 1].marginMeters).abs(),
-      ]..sort();
-      if (steps[((steps.length - 1) * 0.85).round()] >
-          DepthTolerances.maximumMarginStepMeters) {
-        return DepthJudgement.unknown(
-          rule,
-          note: 'Body tracking was unstable at the bottom of this rep.',
-        );
-      }
+      return DepthJudgement.unknown(
+        rule,
+        note: jumps > 0
+            ? 'Body tracking was unstable at the bottom of this rep.'
+            : lostNote,
+      );
     }
 
     // Deepest position that held for a few frames; one stray frame cannot set it.
@@ -127,6 +166,16 @@ class RepJudge {
         ..._median5(<double>[for (final j in stretch) j.marginMeters]),
     ].reduce(math.max);
     final status = depthJudge.statusFor(margin);
+
+    // Like a pass, a stretch the model held steady can be believed; a fail cannot be,
+    // when the same skeleton jumped elsewhere at the bottom: the steady part may be the
+    // wrong one (a hip drawn on the rack for half a second looks perfectly steady).
+    if (status != DepthStatus.passed && jumps > 0) {
+      return DepthJudgement.unknown(
+        rule,
+        note: 'Body tracking was unstable at the bottom of this rep.',
+      );
+    }
 
     if (status != DepthStatus.passed &&
         segment.isBottomUnseen &&
@@ -336,24 +385,159 @@ class RepJudge {
   ///
   /// When a plate covers the torso the model squeezes the whole skeleton into whatever is
   /// left visible, at full confidence. Bones do not shrink, so that gives it away.
-  bool _isBelievable(PoseFrame pose) {
+  ///
+  /// The bone the rule is measured on (upper arm, thigh) is the exception: at the bottom
+  /// of a dip or a squat it turns away from the camera and the model also tends to draw
+  /// the shoulder or hip too close to the elbow or knee, so it looks a lot shorter than
+  /// at the top. Such a frame is [_Skeleton.foreshortened], not broken, as long as the
+  /// other bone (forearm, shin) still has its usual length.
+  _Skeleton _skeleton(PoseFrame pose) {
+    final rule = depthJudge.rule;
+    final mayForeshorten =
+        rule == DepthRule.hipCreaseBelowKnee || rule == DepthRule.upperArmBelowElbow;
     var measured = 0;
+    var foreshortened = false;
+    var collapsed = false;
     for (final side in const <String>['left', 'right']) {
-      for (final limb in _limbsFor(depthJudge.rule)) {
+      final limbs = _limbsFor(rule);
+      for (var i = 0; i < limbs.length; i++) {
+        final limb = limbs[i];
         final usual = _limbLengths['$side ${limb.$1}'];
         final length = _limbLength(pose, side, limb, geometry);
         if (usual == null || usual <= 0 || length == null) {
           continue;
         }
         final ratio = length / usual;
-        if (ratio < DepthTolerances.minimumLimbRatio ||
-            ratio > DepthTolerances.maximumLimbRatio) {
-          return false;
+        if (ratio > DepthTolerances.maximumLimbRatio) {
+          return _Skeleton.broken;
+        }
+        if (ratio < DepthTolerances.minimumLimbRatio) {
+          if (!mayForeshorten || i != 0) {
+            return _Skeleton.broken;
+          }
+          collapsed |= ratio < DepthTolerances.minimumForeshortenedRatio;
+          foreshortened = true;
         }
         measured++;
       }
     }
-    return measured > 0;
+    if (measured == 0) {
+      return _Skeleton.broken;
+    }
+    if (collapsed) {
+      return _Skeleton.collapsed;
+    }
+    return foreshortened ? _Skeleton.foreshortened : _Skeleton.believable;
+  }
+
+  /// A rebuilt joint lands within a few centimetres of a well-seen one, either way, so
+  /// it gets none of the benefit of the doubt a measured joint gets.
+  static DepthJudgement _discounted(DepthJudgement judgement) => DepthJudgement(
+    status: judgement.status,
+    rule: judgement.rule,
+    marginMeters: judgement.marginMeters - DepthTolerances.rebuiltJointMeters,
+    confidence: judgement.confidence,
+  );
+
+  /// The outer joint of the judged bone, put back where the bones say it must be.
+  ///
+  /// The shoulder is one upper arm from the elbow and one torso from the hip; for a
+  /// squat the hip is one thigh from the knee and one torso from the shoulder. Of the
+  /// two places that satisfy both, the one on the model's side of the line between the
+  /// other two joints is kept. `null` when a joint is missing, the bones cannot meet, or
+  /// the model's joint is too close to that line to tell the sides apart.
+  PoseFrame? _rebuilt(PoseFrame pose) {
+    final (outer, pivot, anchor) = switch (depthJudge.rule) {
+      DepthRule.upperArmBelowElbow => ('shoulder', 'elbow', 'hip'),
+      DepthRule.hipCreaseBelowKnee => ('hip', 'knee', 'shoulder'),
+      _ => (null, null, null),
+    };
+    if (outer == null || pivot == null || anchor == null) {
+      return null;
+    }
+    final joints = <Joint>[...pose.joints];
+    var rebuilt = false;
+    for (final side in const <String>['left', 'right']) {
+      final o = pose.jointNamed('${side}_$outer');
+      final p = pose.jointNamed('${side}_$pivot');
+      final a = pose.jointNamed('${side}_$anchor');
+      final bone = _fullLengths['$side bone'];
+      final torso = _fullLengths['$side torso'];
+      if (o == null ||
+          p == null ||
+          a == null ||
+          bone == null ||
+          torso == null ||
+          math.min(p.confidence, a.confidence) <
+              DepthTolerances.minimumJudgeConfidence) {
+        continue;
+      }
+      // Short-edge units, so both axes measure the same.
+      final px = geometry.horizontal(p.x), py = geometry.vertical(p.y);
+      final ax = geometry.horizontal(a.x), ay = geometry.vertical(a.y);
+      final ox = geometry.horizontal(o.x), oy = geometry.vertical(o.y);
+      final dx = ax - px, dy = ay - py;
+      final apart = math.sqrt(dx * dx + dy * dy);
+      if (apart <= 0 || apart >= bone + torso || apart <= (bone - torso).abs()) {
+        continue;
+      }
+      final along = (bone * bone - torso * torso + apart * apart) / (2 * apart);
+      final across = math.sqrt(math.max(0, bone * bone - along * along));
+      final ux = dx / apart, uy = dy / apart;
+      // Which side of the pivot→anchor line the model put the joint on.
+      final offset = (ox - px) * -uy + (oy - py) * ux;
+      if (offset.abs() < bone * 0.1) {
+        continue;
+      }
+      final sign = offset > 0 ? 1.0 : -1.0;
+      final x = px + along * ux - sign * across * uy;
+      final y = py + along * uy + sign * across * ux;
+      final index = joints.indexWhere((joint) => joint.name == o.name);
+      joints[index] = Joint(
+        name: o.name,
+        x: x / geometry.xSpanInShortEdges,
+        y: y / geometry.ySpanInShortEdges,
+        confidence: math.min(p.confidence, a.confidence),
+      );
+      rebuilt = true;
+    }
+    return rebuilt
+        ? PoseFrame(timestamp: pose.timestamp, joints: joints)
+        : null;
+  }
+
+  /// Bone lengths as seen when the bone lies flat to the camera: a high percentile,
+  /// because turning away from the camera only ever shortens a bone.
+  static Map<String, double> _fullBoneLengths(
+    DepthRule rule,
+    List<PoseFrame?> poses,
+    FrameGeometry geometry,
+  ) {
+    final bones = switch (rule) {
+      DepthRule.upperArmBelowElbow => const <String, (String, String)>{
+        'bone': ('shoulder', 'elbow'),
+        'torso': ('shoulder', 'hip'),
+      },
+      DepthRule.hipCreaseBelowKnee => const <String, (String, String)>{
+        'bone': ('hip', 'knee'),
+        'torso': ('shoulder', 'hip'),
+      },
+      _ => const <String, (String, String)>{},
+    };
+    final result = <String, double>{};
+    for (final side in const <String>['left', 'right']) {
+      for (final MapEntry(key: name, value: bone) in bones.entries) {
+        final lengths = <double>[
+          for (final pose in poses)
+            if (pose != null) ?_limbLength(pose, side, bone, geometry),
+        ]..sort();
+        if (lengths.length >= DepthTolerances.minimumBoneSamples) {
+          result['$side $name'] =
+              lengths[((lengths.length - 1) * 0.75).round()];
+        }
+      }
+    }
+    return result;
   }
 
   bool _isBehindPlate(PoseFrame pose, PlateDetection? plate) {
@@ -392,4 +576,20 @@ class RepJudge {
     }
     return result;
   }
+}
+
+/// How far one frame's skeleton can be trusted for depth.
+enum _Skeleton {
+  /// Every measured bone has its usual length.
+  believable,
+
+  /// The judged bone looks short: the frame can prove a pass, not a fail.
+  foreshortened,
+
+  /// The judged bone has all but vanished: the model put the outer joint next to the
+  /// elbow or knee. Only a rebuilt joint can prove a pass.
+  collapsed,
+
+  /// The skeleton is not the athlete's.
+  broken,
 }

@@ -15,11 +15,22 @@ import '../support/signal_fixtures.dart';
 const double _arm = 0.30; // upper arm and forearm, metres
 const double _elbowHeight = 0.5; // of the frame
 
+const double _torso = 0.50; // shoulder to hip, metres
+
 /// A side-view dip arm: the elbow stays put and the shoulder is [shoulderAbove] metres
-/// over it. [armScale] shortens the arm the way a lost skeleton does.
-PoseFrame _dip(int index, double shoulderAbove, {double armScale = 1}) {
-  final up = shoulderAbove * armScale;
-  final across = math.sqrt(math.max(0, math.pow(_arm * armScale, 2) - up * up));
+/// over it. [armScale] draws the shoulder that much closer to the elbow, the way a lost
+/// skeleton does, and [shoulderLift] moves only the drawn shoulder up. With [withHip]
+/// the hip is where the real shoulder puts it, one torso straight below.
+PoseFrame _dip(
+  int index,
+  double shoulderAbove, {
+  double armScale = 1,
+  double shoulderLift = 0,
+  bool withHip = false,
+}) {
+  final across = math.sqrt(
+    math.max(0, _arm * _arm - shoulderAbove * shoulderAbove),
+  );
   double x(double metres) => 0.4 + metres / 2;
   double y(double metres) => _elbowHeight - metres / 2 * 1080 / 1920;
   Joint joint(String name, double px, double py) =>
@@ -27,9 +38,14 @@ PoseFrame _dip(int index, double shoulderAbove, {double armScale = 1}) {
   return PoseFrame(
     timestamp: Duration(microseconds: (index * 1e6 / 30).round()),
     joints: <Joint>[
-      joint(JointNames.leftShoulder, x(across), y(up)),
+      joint(
+        JointNames.leftShoulder,
+        x(across * armScale),
+        y(shoulderAbove * armScale + shoulderLift),
+      ),
       joint(JointNames.leftElbow, x(0), y(0)),
       joint(JointNames.leftWrist, x(0), y(-_arm)),
+      if (withHip) joint(JointNames.leftHip, x(across), y(shoulderAbove - _torso)),
     ],
   );
 }
@@ -38,8 +54,10 @@ PoseFrame _dip(int index, double shoulderAbove, {double armScale = 1}) {
 ({DepthJudgement depth, List<LiftCheck> checks}) _judge(
   double bottom, {
   double Function(int index)? armScale,
+  double Function(int index)? shoulderLift,
   double Function(int index)? barAt,
   double lockoutLoss = 0,
+  bool withHip = false,
 }) {
   double above(int i) {
     final phase = 0.5 - 0.5 * math.cos(2 * math.pi * i / 90);
@@ -62,7 +80,13 @@ PoseFrame _dip(int index, double shoulderAbove, {double armScale = 1}) {
     metersPerShortEdge: 2,
     poses: <PoseFrame?>[
       for (var i = 0; i < 91; i++)
-        _dip(i, above(i), armScale: armScale?.call(i) ?? 1),
+        _dip(
+          i,
+          above(i),
+          armScale: armScale?.call(i) ?? 1,
+          shoulderLift: shoulderLift?.call(i) ?? 0,
+          withHip: withHip,
+        ),
     ],
     plates: List<PlateDetection?>.filled(91, null),
   );
@@ -94,6 +118,69 @@ void main() {
 
       expect(depth.status, DepthStatus.inconclusive);
       expect(depth.note, isNotNull);
+    });
+
+    bool bottom(int index) => index > 34 && index < 56;
+
+    test('a short-looking upper arm proves a deep dip', () {
+      // The shoulder is drawn too close to the elbow, but still below it.
+      expect(
+        _judge(-0.06, armScale: (i) => bottom(i) ? 0.6 : 1).depth.status,
+        DepthStatus.passed,
+      );
+    });
+
+    test('a short-looking upper arm cannot fail a dip', () {
+      final depth = _judge(0.08, armScale: (i) => bottom(i) ? 0.6 : 1).depth;
+
+      expect(depth.status, isNot(DepthStatus.failed));
+      expect(depth.status, isNot(DepthStatus.passed));
+    });
+
+    test('rebuilds a shoulder hidden behind the arm from the elbow and hip', () {
+      // The model draws the shoulder on the arm, next to the elbow and level with it.
+      final depth = _judge(
+        -0.08,
+        armScale: (i) => bottom(i) ? 0.2 : 1,
+        shoulderLift: (i) => bottom(i) ? 0.03 : 0,
+        withHip: true,
+      ).depth;
+
+      expect(depth.status, DepthStatus.passed);
+      expect(depth.marginMeters, greaterThan(0.03));
+    });
+
+    test('a rebuilt shoulder does not pass a shallow dip', () {
+      for (final shoulderAbove in <double>[0.08, 0.02]) {
+        final depth = _judge(
+          shoulderAbove,
+          armScale: (i) => bottom(i) ? 0.2 : 1,
+          withHip: true,
+        ).depth;
+
+        expect(depth.status, isNot(DepthStatus.passed), reason: '$shoulderAbove');
+      }
+    });
+
+    test('does not fail a dip on a skeleton that jumped', () {
+      final depth = _judge(
+        0.08,
+        shoulderLift: (i) =>
+            (i >= 38 && i <= 40) || (i >= 48 && i <= 50) ? -0.15 : 0,
+      ).depth;
+
+      expect(depth.status, DepthStatus.inconclusive);
+      expect(depth.note, contains('unstable'));
+    });
+
+    test('drops frames where the shoulder leapt away and back', () {
+      final depth = _judge(
+        -0.04,
+        shoulderLift: (i) =>
+            (i >= 38 && i <= 40) || (i >= 48 && i <= 50) ? 0.15 : 0,
+      ).depth;
+
+      expect(depth.status, DepthStatus.passed);
     });
   });
 

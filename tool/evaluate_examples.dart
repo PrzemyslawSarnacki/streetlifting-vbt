@@ -5,7 +5,13 @@
 // landmarks computed offline. Everything else (plate detector, tracking, segmentation,
 // metrics, judging) is the shipping code.
 //
-//   dart run tool/evaluate_examples.dart <framesDir> <poseDir> [poseModel]
+//   dart run tool/evaluate_examples.dart <framesDir> <poseDir> [poseModel] [lumaDir]
+//
+// With lumaDir (one folder of luma_NNNNN.pgm per clip, as the app's FFmpeg command writes
+// them), the plate search reads those instead of decoding the JPEGs.
+//
+// With REUSE=1 in the environment (and lumaDir), each clip is first scanned at half the
+// frame rate, as the app does to find the reps, and the analysis then reuses those frames.
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +21,8 @@ import 'package:lift_judge/domain/entities/video_clip.dart';
 import 'package:lift_judge/features/tracking/data/circle_plate_detector.dart';
 import 'package:lift_judge/features/tracking/data/pipeline/local_analysis_pipeline.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_pipeline.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/frame_evidence_cache.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/set_window_detector.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/tracked_point.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/video_frame.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/video_frame_source.dart';
@@ -32,8 +40,10 @@ const _exerciseByClip = <String, String>{
 };
 
 class _DiskFrames implements VideoFrameSource {
-  _DiskFrames(this.directory);
+  _DiskFrames(this.directory, [this.luma, this.stride = 1]);
   final Directory directory;
+  final Directory? luma;
+  final int stride;
   @override
   String get backendName => 'disk';
   @override
@@ -42,13 +52,16 @@ class _DiskFrames implements VideoFrameSource {
   Stream<VideoFrame> frames(VideoClip clip, VideoSamplingPlan plan) async* {
     final files = directory.listSync().whereType<File>().toList()
       ..sort((a, b) => a.path.compareTo(b.path));
-    for (var i = 0; i < files.length; i++) {
+    for (var i = 0; i < files.length; i += stride) {
       yield VideoFrame(
         index: i,
         timestamp: Duration(microseconds: (i * 1e6 / 30).round()),
         width: 720,
         height: 1280,
         filePath: files[i].path,
+        lumaFilePath: luma == null
+            ? null
+            : '${luma!.path}/luma_${(i + 1).toString().padLeft(5, '0')}.pgm',
       );
     }
   }
@@ -68,6 +81,7 @@ class _DiskPose implements PoseEstimator {
   Future<void> dispose() async {}
   @override
   Future<PoseFrame?> detect(VideoFrame frame) async {
+    if (Platform.environment['NOPOSE'] == '1') return null;
     if (frame.index >= _frames.length || _frames[frame.index].isEmpty) return null;
     return PoseFrame(
       timestamp: frame.timestamp,
@@ -100,14 +114,27 @@ Future<void> main(List<String> args) async {
       frameRate: 30,
     );
     final PlateDetector detector = CirclePlateDetector(logger: AppLogger(level: LogLevel.error));
-    final pipeline = LocalAnalysisPipeline(
-      frameSource: _DiskFrames(frames),
+    final luma = args.length > 3 ? Directory('${args[3]}/${entry.key}') : null;
+    LocalAnalysisPipeline pipelineFor(int stride) => LocalAnalysisPipeline(
+      frameSource: _DiskFrames(frames, luma, stride),
       poseEstimator: _DiskPose(pose),
       plateDetector: detector,
     );
+    final exercise = ExerciseCatalog.byId(entry.value);
+    FrameEvidenceCache? evidence;
+    var scanMs = 0;
+    if (Platform.environment['REUSE'] == '1') {
+      evidence = FrameEvidenceCache(clipId: clip.id);
+      final scanWatch = Stopwatch()..start();
+      await pipelineFor(2)
+          .analyse(AnalysisRequest(clip: clip, exercise: exercise, evidence: evidence))
+          .drain<void>();
+      scanMs = scanWatch.elapsedMilliseconds;
+    }
+    final pipeline = pipelineFor(int.parse(Platform.environment['STRIDE'] ?? '1'));
     final watch = Stopwatch()..start();
     await for (final event in pipeline.analyse(
-      AnalysisRequest(clip: clip, exercise: ExerciseCatalog.byId(entry.value)),
+      AnalysisRequest(clip: clip, exercise: exercise, evidence: evidence),
     )) {
       if (event is AnalysisFailed) stdout.writeln('${entry.key} FAILED ${event.error}');
       if (event is AnalysisCompleted) stdout.writeln('${entry.key} ${entry.value}: NO REPS');
@@ -116,8 +143,15 @@ Future<void> main(List<String> args) async {
         stdout.writeln(
           '${entry.key} ${entry.value}: ${r.reps.length} reps via ${r.trackedSource?.name} '
           'scale=${r.calibration} plate=${r.plateReference} '
-          '(${watch.elapsedMilliseconds ~/ r.processedFrames} ms/frame)',
+          '(${watch.elapsedMilliseconds ~/ r.processedFrames} ms/frame'
+          '${evidence == null ? '' : ', scan ${scanMs}ms, analysis ${watch.elapsedMilliseconds}ms, reused ${evidence.reused}/${r.processedFrames}'})',
         );
+        final set = const SetWindowDetector().fromScan(
+          scan: r,
+          origin: Duration.zero,
+          clipDuration: clip.duration,
+        );
+        stdout.writeln('   set: $set of ${clip.duration.inMilliseconds}ms');
         for (final warning in r.warnings) {
           stdout.writeln('   ! $warning');
         }

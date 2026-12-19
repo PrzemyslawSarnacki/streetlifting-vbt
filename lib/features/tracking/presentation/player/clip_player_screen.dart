@@ -23,6 +23,7 @@ import '../analysis/path_overlay.dart';
 import '../analysis/pose_overlay.dart';
 import 'clip_video_view.dart';
 import 'playback_controls.dart';
+import 'set_finder_card.dart';
 
 /// Slow-motion review of one clip, with the trim action.
 ///
@@ -110,8 +111,8 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
   @override
   void didUpdateWidget(covariant _PlayerBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // A trim can be applied while this screen is open — auto-trim does exactly that the
-    // moment analysis finishes. Without this the playhead stays parked on footage the
+    // A trim can be applied while this screen is open — auto-trim does exactly that
+    // before the analysis. Without this the playhead stays parked on footage the
     // clip no longer contains, and the loop never triggers because it starts before the
     // new window.
     if (oldWidget.clip.trimStart != widget.clip.trimStart ||
@@ -572,6 +573,8 @@ class _ControlsPanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.md),
+            SetFinderCard(clip: clip),
+            const SizedBox(height: AppSpacing.sm),
             Row(
               children: <Widget>[
                 Expanded(

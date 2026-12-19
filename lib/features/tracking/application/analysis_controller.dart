@@ -11,9 +11,11 @@ import '../../../domain/entities/video_clip.dart';
 import '../../../domain/media/media_paths.dart';
 import '../domain/analysis/analysis_pipeline.dart';
 import '../domain/analysis/analysis_result.dart';
-import '../domain/analysis/analysis_setup.dart';
+import '../domain/analysis/frame_evidence_cache.dart';
+import '../domain/analysis/video_frame.dart';
 import 'analysis_setup_controller.dart';
 import 'auto_trim_controller.dart';
+import 'set_finder_controller.dart';
 import 'tracking_providers.dart';
 
 /// Lifecycle of an analysis run.
@@ -36,7 +38,11 @@ final class AnalysisRunning extends AnalysisState {
   const AnalysisRunning({
     required this.processedFrames,
     required this.totalFrames,
+    this.isFindingReps = false,
   });
+
+  /// Whether this is the quick pass that finds the set, before the analysis itself.
+  final bool isFindingReps;
 
   final int processedFrames;
   final int totalFrames;
@@ -47,11 +53,22 @@ final class AnalysisRunning extends AnalysisState {
 
   /// Human-readable stage, so a long run does not look stalled.
   String get stage => switch (fraction) {
+    _ when isFindingReps => 'Finding your set…',
     null => 'Preparing frames…',
     final value when value < 0.35 => 'Detecting the athlete…',
     final value when value < 0.85 => 'Tracking the movement…',
     _ => 'Measuring reps…',
   };
+}
+
+/// The clip was trimmed to its reps and the analysis has not started yet.
+///
+/// The run stops here on purpose: the athlete can watch the trimmed clip, save it, adjust
+/// it or undo it, and only then start the analysis.
+final class AnalysisTrimReady extends AnalysisState {
+  const AnalysisTrimReady(this.trim);
+
+  final AutoTrimApplied trim;
 }
 
 /// A run finished and produced measurements.
@@ -89,16 +106,41 @@ final class AnalysisError extends AnalysisState {
 class AnalysisController extends Notifier<AnalysisState> {
   StreamSubscription<AnalysisProgress>? _subscription;
 
+  /// Changes whenever a run is started or cancelled, so work that finishes late can tell
+  /// that nobody is waiting for it any more.
+  int _run = 0;
+
   @override
   AnalysisState build() {
+    // The setup card is only on screen while idle. Without a listener here the athlete's
+    // choices, a marked plate included, would be dropped as soon as a run starts.
+    ref.listen(analysisSetupProvider, (_, _) {});
+    // Keeps the set finder alive between the search and the analysis, and shows the
+    // search's progress as this run's.
+    ref.listen<SetFinderState>(setFinderProvider, (_, next) {
+      final current = state;
+      if (next is SetFinderSearching &&
+          current is AnalysisRunning &&
+          current.isFindingReps) {
+        state = AnalysisRunning(
+          processedFrames: next.processedFrames,
+          totalFrames: next.totalFrames,
+          isFindingReps: true,
+        );
+      }
+    });
     ref.onDispose(() {
+      _run++;
       unawaited(_subscription?.cancel());
       _subscription = null;
     });
     return const AnalysisIdle();
   }
 
-  /// Runs the pipeline over [clip].
+  /// Starts on [clip]: trims it to its set first when that is wanted, or analyses it.
+  ///
+  /// A clip that already has a trim is analysed as it is. That trim was chosen by the
+  /// athlete or accepted by them, and either way it is not this method's to change.
   ///
   /// Re-entrant calls cancel the previous run first, so double-tapping the button
   /// cannot start two decoders.
@@ -106,29 +148,81 @@ class AnalysisController extends Notifier<AnalysisState> {
     required VideoClip clip,
     Exercise? exercise,
   }) async {
-    await cancel(notify: false);
+    if (clip.isTrimmed || !_autoTrimEnabled) {
+      return analyse(clip: clip, exercise: exercise);
+    }
 
-    state = const AnalysisRunning(processedFrames: 0, totalFrames: 0);
-
-    final profile = ref.read(userProfileProvider).value;
-    final settings = ref.read(appSettingsProvider).value;
-    final setup = ref.read(analysisSetupProvider);
-    final pipeline = ref.read(analysisPipelineProvider);
-
-    final request = AnalysisRequest(
-      clip: clip,
-      exercise: exercise,
-      athleteHeightMeters: profile?.heightMeters,
-      // The athlete's chosen competition standard reaches the depth judge here, so
-      // the same clip can be re-judged under a different rule without re-analysing
-      // the video differently.
-      dipDepthStandard:
-          settings?.dipDepthStandard ?? DipDepthStandard.upperArmBelowHorizontal,
-      // The athlete's scale and plate choices, made before the run.
-      setup: setup,
+    final run = await _begin(
+      const AnalysisRunning(
+        processedFrames: 0,
+        totalFrames: 0,
+        isFindingReps: true,
+      ),
     );
+    if (run != _run) {
+      return;
+    }
 
-    _subscription = pipeline.analyse(request).listen(
+    // Not awaited, like the analysis: the caller only starts the run.
+    unawaited(
+      ref
+          .read(setFinderProvider.notifier)
+          .find(clip: clip, exercise: exercise, quiet: true)
+          .then((outcome) => _afterSearch(run, clip, exercise, outcome)),
+    );
+  }
+
+  /// Waits for the athlete when the clip was trimmed, or analyses it.
+  Future<void> _afterSearch(
+    int run,
+    VideoClip clip,
+    Exercise? exercise,
+    SetFinderState? outcome,
+  ) async {
+    if (run != _run || outcome == null) {
+      return;
+    }
+    if (outcome is SetFinderTrimmed) {
+      state = AnalysisTrimReady(outcome.trim);
+      return;
+    }
+    // Nothing to trim to: the analysis looks at the whole clip at the full frame rate,
+    // so it gives the better answer anyway.
+    await analyse(clip: clip, exercise: exercise);
+  }
+
+  /// Takes back the trim made by [run] and returns to the start.
+  ///
+  /// Automatic trimming is switched off for this clip as well, otherwise the next tap on
+  /// the button would make the same cut again.
+  Future<void> undoTrim() async {
+    final current = state;
+    if (current is! AnalysisTrimReady) {
+      return;
+    }
+    ref.read(analysisSetupProvider.notifier).setAutoTrim(false);
+    state = const AnalysisIdle();
+    await ref.read(setFinderProvider.notifier).undo();
+  }
+
+  /// Analyses [clip] inside its current trim window.
+  Future<void> analyse({
+    required VideoClip clip,
+    Exercise? exercise,
+  }) async {
+    final run = await _begin(
+      const AnalysisRunning(processedFrames: 0, totalFrames: 0),
+    );
+    if (run != _run) {
+      return;
+    }
+
+    // Taken, not kept: after this run the cache has served its purpose, and it holds a
+    // pose for every frame.
+    final evidence = ref.read(setFinderProvider.notifier).takeEvidence(clip.id);
+    final request = _requestFor(clip, exercise, evidence: evidence);
+
+    _subscription = ref.read(analysisPipelineProvider).analyse(request).listen(
       (event) {
         switch (event) {
           case AnalysisFrameProcessed(:final frameIndex, :final totalFrames):
@@ -139,8 +233,8 @@ class AnalysisController extends Notifier<AnalysisState> {
           case AnalysisSucceeded(:final result):
             state = AnalysisReady(result);
             // Post-processing runs after the state is set so the metrics appear
-            // immediately; a poster or a trim is a refinement, not part of the result.
-            unawaited(_postProcess(clip, result, setup));
+            // immediately; a poster is a refinement, not part of the result.
+            unawaited(_postProcess(clip, result));
           case AnalysisCompleted():
             state = const AnalysisNoReps();
           case AnalysisFailed(:final error):
@@ -160,45 +254,64 @@ class AnalysisController extends Notifier<AnalysisState> {
     );
   }
 
+  /// Stops whatever is running and shows [initial]. Returns the new run's number.
+  Future<int> _begin(AnalysisRunning initial) async {
+    final run = ++_run;
+    final previous = _subscription;
+    _subscription = null;
+    state = initial;
+    await previous?.cancel();
+    return run;
+  }
+
+  /// The per-clip choice wins; otherwise the settings screen's standing preference.
+  bool get _autoTrimEnabled =>
+      ref.read(analysisSetupProvider).autoTrim ??
+      ref.read(appSettingsProvider).value?.autoTrimVideo ??
+      true;
+
+  AnalysisRequest _requestFor(
+    VideoClip clip,
+    Exercise? exercise, {
+    VideoSamplingPlan? plan,
+    FrameEvidenceCache? evidence,
+  }) {
+    return AnalysisRequest(
+      clip: clip,
+      exercise: exercise,
+      athleteHeightMeters: ref.read(userProfileProvider).value?.heightMeters,
+      // The athlete's chosen competition standard reaches the depth judge here, so
+      // the same clip can be re-judged under a different rule without re-analysing
+      // the video differently.
+      dipDepthStandard:
+          ref.read(appSettingsProvider).value?.dipDepthStandard ??
+          DipDepthStandard.upperArmBelowHorizontal,
+      // The athlete's scale and plate choices, made before the run.
+      setup: ref.read(analysisSetupProvider),
+      plan: plan,
+      evidence: evidence,
+    );
+  }
+
   /// Side effects that belong to a finished run.
   ///
-  /// * **Auto-trim.** Applied here rather than from a widget, because a widget may not be
-  ///   mounted — or may have rebuilt — by the time the run finishes, and an auto-trim that
-  ///   silently does nothing is exactly the bug being fixed. The result is rebased so the
-  ///   overlay keeps pointing at the same reps.
+  /// * **Detected window.** Recorded so the trim screen can offer it, even when automatic
+  ///   trimming is off.
   /// * **Poster.** One still is kept so the plate confirmation has a picture to show and
   ///   the library has a thumbnail. Failure is logged and ignored.
-  Future<void> _postProcess(
-    VideoClip clip,
-    AnalysisResult result,
-    AnalysisSetup setup,
-  ) async {
+  Future<void> _postProcess(VideoClip clip, AnalysisResult result) async {
     try {
-      final window = detectSetWindow(clip: clip, result: result);
-      ref.read(detectedSetWindowsProvider.notifier).record(clip.id, window);
-
-      // The per-clip choice wins; otherwise the settings screen's standing preference.
-      final autoTrim =
-          setup.autoTrim ??
-          ref.read(appSettingsProvider).value?.autoTrimVideo ??
-          true;
-      if (autoTrim && window != null) {
-        final outcome = await ref
-            .read(autoTrimControllerProvider.notifier)
-            .autoApplyIfEnabled(clip: clip, result: result, enabled: true);
-
-        if (outcome is AutoTrimApplied && state is AnalysisReady) {
-          // Rep offsets are relative to the clip's window, so a forward move of the
-          // window start must move them too.
-          final delta = outcome.window.start - outcome.previousStart;
-          state = AnalysisReady(result.withWindowShiftedBy(delta));
-        }
-      }
-
+      ref
+          .read(detectedSetWindowsProvider.notifier)
+          .record(clip.id, detectSetWindow(clip: clip, result: result));
       await _ensurePoster(clip, result);
     } on Object catch (error) {
       // A refinement must never turn a successful analysis into a failure.
-      ref.read(appLoggerProvider).warning('Analysis post-processing failed: $error');
+      if (ref.mounted) {
+        ref
+            .read(appLoggerProvider)
+            .warning('Analysis post-processing failed: $error');
+      }
     }
   }
 
@@ -259,13 +372,17 @@ class AnalysisController extends Notifier<AnalysisState> {
   }
 
   /// Cancels the run in progress.
-  Future<void> cancel({bool notify = true}) async {
+  Future<void> cancel() async {
+    _run++;
+    final finder = ref.read(setFinderProvider.notifier);
+    final current = state;
+    if (current is AnalysisRunning && current.isFindingReps && finder.isSearching) {
+      unawaited(finder.cancel());
+    }
     final subscription = _subscription;
     _subscription = null;
+    state = const AnalysisIdle();
     await subscription?.cancel();
-    if (notify) {
-      state = const AnalysisIdle();
-    }
   }
 
   /// Returns to idle so the UI can offer the button again.

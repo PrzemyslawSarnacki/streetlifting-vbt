@@ -183,8 +183,8 @@ is re-encoded, so trimming is instant, lossless, reversible, and the decoder can
 process exactly the same window. Re-encoding on every handle drag would be
 several seconds per edit and would degrade the video before analysis ever saw it.
 
-A physical export (`MediaPaths.buildExportPath`) is a separate, opt-in operation
-behind `ENABLE_FFMPEG_EXPORT`.
+A trimmed *file* is only written when the athlete asks for one; see "Saving the trimmed
+video".
 
 ## The tracking pipeline
 
@@ -269,33 +269,81 @@ Three outcomes are kept distinct because the UI must not conflate them:
 Nothing is ever reported as `0.00 m/s` — a zero is indistinguishable from "could
 not measure", and the second is always the truth in that situation.
 
-### Auto-trim: detection, proposal, application
+### Set finder: find the set, cut the setup
+
+`SetFinderController` (`setFinderProvider`) is a feature of its own. It runs from three
+places:
+
+* **"Find set" on the player** (`SetFinderCard`): searches, trims, and shows what was cut,
+  with save to gallery, adjust and undo. No analysis is started.
+* **"Find the set for me" on the trim screen**: searches without saving and moves the
+  handles to the set; the athlete saves the trim.
+* **"Analyse reps" with auto-trim on** and an untrimmed clip: the analysis calls the same
+  search first (`quiet`, so the player does not show it twice), then waits
+  (`AnalysisTrimReady`).
 
 ```mermaid
 flowchart LR
-  A[Detected reps] --> B[Group by gap > 45 s]
-  B --> C[Largest group wins]
-  C --> D[first − 1.5 s .. last + 1.0 s]
-  D --> E{Worth applying?}
-  E -->|removes >= 500 ms| F[Propose trim]
-  E -->|keeps whole clip| G[Say nothing to trim]
-  F --> H[Apply → UpdateClipTrim]
-  H --> I[Undo record kept]
+  A[Find set / Analyse reps] --> C[Quick pass over the whole recording, 7.5 fps]
+  C --> G[Group reps by gap, keep the largest group]
+  G --> P[Drop setup at either end]
+  P --> E[Last still moment before the first descent − 0.8 s .. first lockout of the last rep + 0.8 s]
+  E --> T[Trim stored]
+  T -->|Save trimmed video| F[Copy in the phone's gallery]
+  T -->|Adjust / Undo| E2[Athlete's window]
+  T -->|Analyse reps| Z[Full analysis, reusing the quick pass]
 ```
 
-Three deliberate choices:
+* **The quick pass is the same pipeline at a quarter of the frame rate** (every 4th frame
+  of a 30 fps video, `MediaProcessing.repScanFrameRate`). On the eight example clips it
+  finds the same reps as the 30 fps analysis with the set edges within 0.4 s; at 6 fps it
+  already missed a mid-set rep. Following the body alone would be cheaper, but it found
+  nothing or the wrong moment on both bench clips, and the plate alone loses 153755, where
+  the plate leaves the picture.
+* **It searches the whole recording**, whatever the current trim, so a trim that was too
+  tight can be corrected.
+* **Setup is not a rep** (`SetWindowDetector.fromScan`). At either end of the set a
+  movement is dropped when, for a lift that starts with the descent, it is a rise with no
+  descent before it while the other reps do have one (climbing onto the dip bars), or when
+  its travel is below 0.45× or above 2.2× the other reps' median (an unrack, a re-rack).
+  A grinding last rep with less travel stays. Movement filmed while the phone moved is
+  kept: an athlete may steady the phone mid-set, and on 153755 that is two real reps.
+* **The edges come from the bar, not from the rep's bookkeeping.** The segmenter may put a
+  rep's start back at the last time the bar moved before a long wait; the window instead
+  starts at the last sample still near the top before the descent, and ends at the first
+  sample back at the top, so waiting, chalking and walking away are cut. The 0.8 s on
+  either side (`setLeadIn`, `setLeadOut`) lets the analysis see the bar still, plus one
+  frame of the quick pass.
+* **The analysis never moves the window.** Rep offsets are relative to it, so they are right
+  from the start.
+* **The analysis reuses what the quick pass saw** (`SetFinderController.takeEvidence`,
+  once). The cut is moved back onto a frame of the quick pass, so every 4th frame of the
+  analysis is one the quick pass already looked at. Its pose and plate candidates come from
+  `FrameEvidenceCache` instead of the pose model and the rim search. Frames are matched by a
+  hash of their pixels, not by time, so a frame is only reused when it is the same picture.
 
-* **A clip is not a set.** Reps are grouped by time gap and the largest group wins,
-  because real footage contains a walk-in, a warm-up single and the working set. The
-  threshold lives in `SetWindowDetector.maximumRepGapSeconds` so a superset rest does
-  not split a set.
-* **The buffer is measured from the start of the descent**, not the turnaround, so
-  the trimmed clip still shows the athlete lowering the bar. It also lands the cut in
-  static footage, where player keyframe seeking cannot produce a frozen first frame.
-* **The pattern proposes, the athlete decides.** Detection yields a window *and* how
-  much footage it would remove; applying is explicit and undoable. Trimming
-  automatically would rewrite a clip the athlete never agreed to and leave the
-  fine-tune screen correcting a window they did not choose.
+### Frame extraction
+
+One FFmpeg run per pass writes two files per frame: a JPEG for the pose model (short edge
+at most 480 px, `MediaProcessing.maxAnalysisShortEdgePx`) and a grayscale PGM at the rim
+search's size (288 px), so the plate search no longer decodes JPEGs in Dart. FFmpeg seeks
+before decoding (`-ss` and `-t` on the input), so a window late in a long clip does not
+decode everything before it. Frames are handed to the analysis while FFmpeg is still
+writing: a frame is complete once the next one has been started or FFmpeg has finished.
+
+The pose model crops the athlete and scales the crop to 256 px whatever it is given; on the
+example clips, joints found at 480 px moved no more than re-encoding the same 720 px frame
+moves them, and the depth verdicts were the same.
+
+### Saving the trimmed video
+
+`SaveTrimmedVideoController` → `VideoTrimmingService` (FFmpeg, to a temporary file) →
+`VideoGalleryService` (`gal`) → temporary file deleted. The stored clip is not touched.
+
+The streams are copied, not re-encoded: fast, lossless, and rotation is kept. A copy can only
+start on a keyframe, so it may begin up to about a second early, never late. If that would be
+more than `TrimmingLimits.maximumCopyOverrun`, or the copy fails, the clip is re-encoded and
+starts exactly on the window.
 
 ### Depth judgement and storage
 
@@ -309,11 +357,31 @@ independent of the velocity tracking, which is why a clip can honestly report
 | Squat | `hipCreaseBelowKnee` | visible hip vs visible knee |
 | Dip | `upperArmBelowElbow` | visible shoulder vs visible elbow, threshold set by `DipDepthStandard` |
 
-`RepJudge` looks at every frame around the bottom, not at one. It drops frames where the
-plate covers the joints or a limb has shrunk or stretched, refuses when the skeleton jumps,
-and takes the deepest position that held for a few frames. Passing needs that to be seen
-once; failing needs most of the bottom to have been seen. Results within
+`RepJudge` looks at every frame around the bottom, not at one, and takes the deepest
+position that held for a few frames. Passing needs that to be seen once; failing needs most
+of the bottom to have been seen, and a skeleton that did not jump. Results within
 `DepthTolerances.uncertaintyMeters` below the line are "too close to call".
+
+Which frames count:
+
+* **Plate in front of the joints, or a limb stretched or shrunk** (forearm, shin): dropped.
+  A model that loses the athlete squeezes the skeleton into what is left visible.
+* **The judged bone looks short** (upper arm, thigh). At the bottom of a deep, forward-leaning
+  dip the upper arm hides the shoulder and the model draws it on the arm, next to the elbow.
+  That pulls the margin towards zero: it can hide depth, not invent it. Such a frame can
+  prove a pass, never a fail.
+* **Rebuilt joint.** For those frames the shoulder is also put back where the bones say it
+  must be: one upper arm from the elbow and one torso from the hip (for a squat, the hip from
+  the knee and the shoulder). On 2,300 dip frames where the shoulder was clearly seen, the
+  rebuilt one landed within about 3 cm of it with no bias, so a rebuilt joint gets no
+  tolerance in the athlete's favour: it must be level with the elbow or below it.
+* **Jumps.** A joint that leaps by more than a fast descent can move ends a run of frames,
+  and a short run with a jump at both ends is dropped as a guess. The frames around it still
+  count.
+
+On the example clips (five sets of recorded poses: three BlazePose models, and the same
+frames re-encoded and at 480 px), 17 of 65 judgements were unclear before these rules and 5
+after; four of those are the squat whose hips the rack hides. None was failed.
 
 Two more rules are judged per rep (`LiftCheck`): **lockout** (elbow angle for dips and
 muscle-ups, return to the starting height for squat and bench) and **no downward movement**
@@ -489,26 +557,18 @@ most likely to break silently — the string can be asserted in a test.
 ### Auto-trim runs from the controller, not from a widget
 
 Auto-trim used to be triggered by a `ref.listen` inside the results panel, calling an
-`autoDispose` notifier. That combination is unreliable: `ref.read(provider.notifier)` from a
-stream callback creates an auto-disposed notifier with no listeners, and it can be torn down
-before its `state` write is observed — so the athlete saw nothing and the guard that prevents
-double-trimming reset. The symptom is "auto-trim does nothing".
+`autoDispose` notifier. Such a notifier can be torn down before its state is seen, and the
+symptom is "auto-trim does nothing". It now runs from `AnalysisController.run`, and
+`AutoTrimController` is a plain `NotifierProvider`. `setFinderProvider` is `autoDispose`,
+but the analysis controller listens to it from `build`, which keeps it alive between the
+search and the analysis that takes its evidence.
 
-It now runs in `AnalysisController._postProcess`, keyed off `AnalysisSucceeded`, and the
-notifier is a plain `NotifierProvider`. Post-processing never turns a successful analysis
-into a failure: a poster or trim that goes wrong is logged and ignored.
+### Trimming after the analysis
 
-### Auto-trim applies, and tells the truth about offsets
-
-Auto-trim runs when analysis finishes, if `autoTrimVideo` is on, and refuses to touch a
-clip that already has a window (manual or previous automatic). Every application keeps an
-undo record.
-
-Trimming changes the clip's `trimStart`, and rep offsets are measured relative to it, so
-the displayed result is rebased with `AnalysisResult.withWindowShiftedBy`. Without that the
-overlay highlights the wrong rep and tapping a verdict seeks to the wrong frame — a subtle
-failure that looks like a tracking bug. The shift clamps at zero so a pathological window
-produces a rep pinned to the first frame rather than a negative duration.
+With auto-trim off, the results offer "Trim to set". That moves `trimStart`, and rep offsets
+are measured relative to it, so the result is rebased with
+`AnalysisResult.withWindowShiftedBy`, and rebased back on undo. Without that the overlay
+highlights the wrong rep. The shift clamps at zero.
 
 The detected window is also published through `detectedSetWindowsProvider`, so the manual
 trim screen can offer "use detected set" even when automatic trimming is off.

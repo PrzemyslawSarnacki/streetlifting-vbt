@@ -43,12 +43,10 @@ abstract final class AppConfig {
   /// surface on both platforms. Coaches who want lifter cues can enable it.
   static const bool captureAudio = bool.fromEnvironment('CAPTURE_AUDIO');
 
-  /// Enables the FFmpeg-backed *export* of a physically trimmed copy.
+  /// Enables the *export* of a video with the bar path burned in.
   ///
-  /// Trimming itself never needs this: the trim window is stored as metadata
-  /// and the player/analysis pipeline respect it. Only "export a trimmed file"
-  /// re-encodes, and that path is opt-in because it pulls a large native
-  /// binary into the build.
+  /// Opt-in because it re-encodes every frame, which is slow on a phone. Saving a trimmed
+  /// copy does not depend on this: it copies the video without re-encoding.
   static const bool enableFfmpegExport = bool.fromEnvironment(
     'ENABLE_FFMPEG_EXPORT',
   );

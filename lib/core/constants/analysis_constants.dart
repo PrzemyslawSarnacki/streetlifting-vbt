@@ -62,6 +62,32 @@ abstract final class MediaProcessing {
   /// re-racking and walking away is preserved.
   static const Duration trimLeadOut = Duration(milliseconds: 1000);
 
-  /// Maximum analysis resolution (short edge) to keep inference affordable.
-  static const int maxAnalysisShortEdgePx = 720;
+  /// Frame rate of the quick pass that finds the set: every 4th frame of a 30 fps video
+  /// (7.5 fps), every 8th of a 60 fps one.
+  ///
+  /// On the eight example clips 7.5 fps finds the same reps as the 30 fps analysis, with
+  /// the set edges within 0.4 s; 6 fps already missed one mid-set rep. Half the frames of
+  /// the 15 fps it replaced, and every frame it sees is one the analysis will need, so the
+  /// analysis reuses them.
+  static const int repScanFrameRate = 8;
+
+  /// Footage kept before the first descent of the set.
+  ///
+  /// Enough for the analysis to see the bar standing still before it moves, plus the
+  /// uncertainty of the quick pass (one frame, 2/15 s); the walk-in, the unrack and the
+  /// step onto the bars are cut.
+  static const Duration setLeadIn = Duration(milliseconds: 800);
+
+  /// Footage kept after the last lockout of the set; the re-rack and stepping down are
+  /// cut.
+  static const Duration setLeadOut = Duration(milliseconds: 800);
+
+  /// Maximum resolution (short edge) of the frames handed to the pose model.
+  ///
+  /// The model looks at a 256-pixel crop around the athlete whatever it is given, so
+  /// larger frames only cost decoding, encoding and disk. On the example clips, joints
+  /// found at 480 differ from those at 720 by no more than re-encoding the same 720
+  /// frame moves them, and every depth verdict came out the same. The plate search gets
+  /// its own grayscale copy and does not depend on this.
+  static const int maxAnalysisShortEdgePx = 480;
 }

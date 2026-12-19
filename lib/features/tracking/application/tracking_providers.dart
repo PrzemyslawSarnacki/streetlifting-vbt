@@ -11,6 +11,8 @@ import '../data/image_picker_media_picker_service.dart';
 import '../data/circle_plate_detector.dart';
 import '../data/ffmpeg_poster_frame_service.dart';
 import '../data/ffmpeg_video_frame_source.dart';
+import '../data/ffmpeg_video_trimming_service.dart';
+import '../data/gal_video_gallery_service.dart';
 import '../data/mlkit_pose_estimator.dart';
 import '../data/mock_pose_estimator.dart';
 import '../data/pipeline/local_analysis_pipeline.dart';
@@ -23,6 +25,7 @@ import '../domain/pose_estimator.dart';
 import '../domain/poster_frame_service.dart';
 import '../domain/usecases/clip_use_cases.dart';
 import '../domain/usecases/import_video_clip.dart';
+import '../domain/video_gallery_service.dart';
 import '../domain/video_probe_service.dart';
 import '../domain/video_trimming_service.dart';
 import 'capture_controller.dart';
@@ -77,9 +80,14 @@ final poseEstimatorProvider = Provider<PoseEstimator>((ref) {
   return estimator;
 });
 
-/// Video trimming backend (interface only in Phase 1).
+/// Writes a trimmed copy of a video.
 final videoTrimmingServiceProvider = Provider<VideoTrimmingService>(
-  (ref) => const UnavailableVideoTrimmingService(),
+  (ref) => FfmpegVideoTrimmingService(logger: ref.watch(appLoggerProvider)),
+);
+
+/// Adds a video to the phone's gallery.
+final videoGalleryServiceProvider = Provider<VideoGalleryService>(
+  (ref) => const GalVideoGalleryService(),
 );
 
 // -----------------------------------------------------------------------------

@@ -15,6 +15,66 @@ class GrayImage {
   /// Row-major luminance, `0..255`.
   final Float32List data;
 
+  /// 64-bit FNV-1a hash of [bytes], for recognising a frame that was seen before.
+  static int fingerprintOf(Uint8List bytes) {
+    var hash = 0xcbf29ce484222325;
+    for (var i = 0; i < bytes.length; i++) {
+      hash = (hash ^ bytes[i]) * 0x100000001b3;
+    }
+    return hash;
+  }
+
+  /// Reads a binary PGM (`P5`, 8-bit), or `null` when [bytes] is not one.
+  static GrayImage? fromPgm(Uint8List bytes) {
+    var offset = 0;
+    String? token() {
+      while (offset < bytes.length) {
+        final c = bytes[offset];
+        if (c == 0x23) {
+          // Comment to the end of the line.
+          while (offset < bytes.length && bytes[offset] != 0x0A) {
+            offset++;
+          }
+        } else if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) {
+          offset++;
+        } else {
+          break;
+        }
+      }
+      final start = offset;
+      while (offset < bytes.length &&
+          !const <int>[0x20, 0x09, 0x0A, 0x0D].contains(bytes[offset])) {
+        offset++;
+      }
+      return start == offset ? null : String.fromCharCodes(bytes, start, offset);
+    }
+
+    if (token() != 'P5') {
+      return null;
+    }
+    final width = int.tryParse(token() ?? '');
+    final height = int.tryParse(token() ?? '');
+    final maxValue = int.tryParse(token() ?? '');
+    // Exactly one whitespace byte separates the header from the pixels.
+    offset++;
+    if (width == null ||
+        height == null ||
+        maxValue == null ||
+        width <= 0 ||
+        height <= 0 ||
+        maxValue <= 0 ||
+        maxValue > 255 ||
+        bytes.length - offset < width * height) {
+      return null;
+    }
+    final data = Float32List(width * height);
+    final scale = 255 / maxValue;
+    for (var i = 0; i < data.length; i++) {
+      data[i] = bytes[offset + i] * scale;
+    }
+    return GrayImage(width: width, height: height, data: data);
+  }
+
   /// 3×3 binomial blur; borders are copied.
   GrayImage blurred() {
     final out = Float32List.fromList(data);

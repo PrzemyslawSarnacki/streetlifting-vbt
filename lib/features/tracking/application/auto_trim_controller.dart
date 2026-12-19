@@ -54,15 +54,9 @@ final class AutoTrimFailed extends AutoTrimOutcome {
 
 /// Applies an auto-detected set window to a clip.
 ///
-/// ## Two entry points, one behaviour
-///
-/// * [autoApplyIfEnabled] runs when analysis finishes, if the athlete's auto-trim
-///   setting is on. It refuses to touch a clip that already has a trim, so a manual
-///   decision — or a previous automatic result — is never overwritten.
-/// * [applyTo] is the explicit button, available when automatic trimming is off.
-///
-/// Both keep an undo record in [AutoTrimApplied], because a detection is a guess and a
-/// guess that costs a manual re-trim is worse than no automation at all.
+/// Called before the analysis when automatic trimming is on, and from the "Trim to set"
+/// button otherwise. Every trim keeps an undo record in [AutoTrimApplied], because a
+/// detection is a guess, and fixing a wrong guess must not take more than one tap.
 class AutoTrimController extends Notifier<AutoTrimOutcome?> {
   @override
   AutoTrimOutcome? build() => null;
@@ -70,67 +64,40 @@ class AutoTrimController extends Notifier<AutoTrimOutcome?> {
   /// Clears the last outcome so the UI stops reacting to it.
   void acknowledge() => state = null;
 
-  /// Clips that have already had an automatic trim attempted.
-  ///
-  /// Kept on the notifier rather than in a widget so a rebuild, a re-listen or a second
-  /// `AnalysisReady` event cannot re-trim a clip that was already handled.
-  final Set<String> _autoHandled = <String>{};
-
-  /// Whether automatic trimming has already been attempted for [clipId].
-  bool hasAutoHandled(String clipId) => _autoHandled.contains(clipId);
-
-  /// Applies the detected set window automatically, honouring the athlete's setting.
-  ///
-  /// ## Why this now applies rather than only offering
-  ///
-  /// The settings switch is labelled "Auto-trim video", and for a long time it only made
-  /// a button appear further down the results — which is why it read as broken. Applying
-  /// the window is what the athlete asked for, and every automatic trim carries an undo,
-  /// so a bad detection costs one tap rather than a manual re-trim.
-  ///
-  /// Deliberately *not* applied when the clip already has a trim: that trim is either a
-  /// previous automatic result or a manual decision, and silently overwriting a manual
-  /// decision is the worst possible behaviour.
-  ///
-  /// Returns the outcome, or `null` when nothing was attempted.
-  Future<AutoTrimOutcome?> autoApplyIfEnabled({
-    required VideoClip clip,
-    required AnalysisResult result,
-    required bool enabled,
-  }) async {
-    if (!enabled) {
-      return null;
-    }
-    // Respect an existing window, whether automatic or manual.
-    if (clip.isTrimmed || _autoHandled.contains(clip.id)) {
-      return null;
-    }
-
-    final window = detectSetWindow(clip: clip, result: result);
-    if (window == null) {
-      return null;
-    }
-
-    // Record the attempt *before* awaiting: a second listener call while the write is in
-    // flight must not start a duplicate trim.
-    _autoHandled.add(clip.id);
-    return applyTo(clip: clip, result: result);
-  }
-
   /// Detects the set in [result] and, if it is meaningfully different, saves it.
+  ///
+  /// With [frameRate], the rate [result] was analysed at, the window starts on one of
+  /// the frames that analysis looked at.
   Future<AutoTrimOutcome> applyTo({
     required VideoClip clip,
     required AnalysisResult result,
+    double? frameRate,
   }) async {
-    final window = detectSetWindow(clip: clip, result: result);
+    return applyWindow(
+      clip: clip,
+      window: detectSetWindow(clip: clip, result: result, frameRate: frameRate),
+    );
+  }
+
+  /// Saves [window] as the trim of [clip], if it is meaningfully different.
+  Future<AutoTrimOutcome> applyWindow({
+    required VideoClip clip,
+    required SetWindow? window,
+  }) async {
     if (window == null) {
       const outcome = AutoTrimNoSet();
       state = outcome;
       return outcome;
     }
 
-    if (!AutoTrimPolicy.isWorthApplying(window, clip.duration) ||
-        !AutoTrimPolicy.isReviewable(window)) {
+    // Compared with what is kept now, so a clip that is already trimmed to the set is
+    // left alone.
+    final unchanged =
+        (window.start - clip.trimStart).abs() <
+            AutoTrimPolicy.minimumMeaningfulTrim &&
+        (window.end - clip.effectiveTrimEnd).abs() <
+            AutoTrimPolicy.minimumMeaningfulTrim;
+    if (unchanged || !AutoTrimPolicy.isReviewable(window)) {
       final outcome = AutoTrimNotWorthIt(window);
       state = outcome;
       return outcome;
@@ -198,17 +165,12 @@ class AutoTrimController extends Notifier<AutoTrimOutcome?> {
     ref.invalidate(recentVideoClipsProvider);
     state = null;
   }
-
 }
 
 /// Auto-trim state for the clip under review.
-/// Deliberately **not** `autoDispose`.
 ///
-/// Auto-trimming runs from a stream callback, which is not a widget rebuild: an
-/// auto-disposed notifier created there has no listener and is torn down before its
-/// `state` write is observed, so the athlete never sees the notice and `_autoHandled`
-/// resets — the exact "auto-trim does nothing" symptom. Keeping it alive is cheap: it
-/// holds one nullable outcome plus a set of clip ids.
+/// Deliberately **not** `autoDispose`: the trim runs from a stream callback, where an
+/// auto-disposed notifier has no listener and is torn down before its state is seen.
 final autoTrimControllerProvider =
     NotifierProvider<AutoTrimController, AutoTrimOutcome?>(
       AutoTrimController.new,
@@ -218,31 +180,37 @@ final autoTrimControllerProvider =
 ///
 /// Exposed separately so the UI can show "we think the set is 12s–31s" before the
 /// athlete commits.
+///
+/// With [frameRate], the start is moved back to the last frame on that grid (counted
+/// from the clip's current start), to the whole millisecond below it: the decoder seeks to
+/// milliseconds and drops a frame that falls even a fraction before the seek point.
 SetWindow? detectSetWindow({
   required VideoClip clip,
   required AnalysisResult result,
+  double? frameRate,
 }) {
-  if (result.reps.isEmpty) {
-    return null;
-  }
-  var first = result.reps.first.startOffset;
-  var last = result.reps.first.endOffset;
-  for (final rep in result.reps) {
-    if (rep.startOffset < first) {
-      first = rep.startOffset;
-    }
-    if (rep.endOffset > last) {
-      last = rep.endOffset;
-    }
-  }
-  return const SetWindowDetector().fromRange(
-    firstStart: clip.trimStart + first,
-    lastEnd: clip.trimStart + last,
+  final window = const SetWindowDetector().fromScan(
+    scan: result,
+    origin: clip.trimStart,
     clipDuration: clip.duration,
-    repCount: result.reps.length,
+  );
+  if (window == null || frameRate == null || frameRate <= 0) {
+    return window;
+  }
+  final step = Duration.microsecondsPerSecond / frameRate;
+  final origin = clip.trimStart.inMicroseconds;
+  final frames = ((window.start.inMicroseconds - origin) / step).floor();
+  if (frames <= 0) {
+    return window;
+  }
+  final onGrid = origin + (frames * step).round();
+  return SetWindow(
+    start: Duration(milliseconds: onGrid ~/ Duration.microsecondsPerMillisecond),
+    end: window.end,
+    repCount: window.repCount,
+    filteredRepCount: window.filteredRepCount,
   );
 }
-
 
 /// The most recently detected set window, per clip.
 ///

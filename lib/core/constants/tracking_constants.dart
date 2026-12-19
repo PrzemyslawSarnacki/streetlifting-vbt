@@ -420,6 +420,28 @@ abstract final class DepthTolerances {
   static const double minimumLimbRatio = 0.72;
   static const double maximumLimbRatio = 1.45;
 
+  /// Shortest the judged bone (upper arm, thigh) may look, relative to its usual length,
+  /// and still prove a pass.
+  ///
+  /// At the bottom of real dips the upper arm measured 0.5–0.9 of its length at the top,
+  /// with the shoulder plainly below the elbow. Below about 0.4 the model has put the
+  /// shoulder on top of the arm, next to the elbow.
+  static const double minimumForeshortenedRatio = 0.45;
+
+  /// Margin taken off a joint rebuilt from bone lengths, in metres.
+  ///
+  /// On 2,300 real dip frames where the shoulder was clearly seen, the rebuilt shoulder
+  /// landed within about 3 cm of it (10th–90th percentile) with no bias. Taking off the
+  /// squat and dip tolerance means a rebuilt joint must be level with, or below, the
+  /// elbow or knee itself.
+  static const double rebuiltJointMeters = 0.020;
+
+  /// Frames a bone must be seen in before its length is trusted for rebuilding a joint.
+  static const int minimumBoneSamples = 10;
+
+  /// A run of frames shorter than this, with a jump at both ends, is a guessed skeleton.
+  static const int guessedIslandFrames = 6;
+
   /// Share of frames around the turnaround that must hold a believable skeleton.
   static const double minimumBelievableShare = 0.6;
 

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../../core/routing/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/build_context_extensions.dart';
@@ -14,6 +16,8 @@ import '../../../../domain/entities/video_clip.dart';
 import '../../application/analysis_controller.dart';
 import '../../application/auto_trim_controller.dart';
 import '../../application/log_analysis_controller.dart';
+import '../../application/save_trimmed_video_controller.dart';
+import '../../application/set_finder_controller.dart';
 import '../../application/tracking_providers.dart';
 import '../../domain/analysis/analysis_result.dart';
 import '../../domain/analysis/set_window_detector.dart';
@@ -22,6 +26,7 @@ import 'plate_scale_card.dart';
 import 'quality_card.dart';
 import 'rep_bar_chart.dart';
 import 'rep_verdict_strip.dart';
+import 'save_trimmed_video_button.dart';
 import 'signal_chart.dart';
 
 import '../../../../domain/entities/rep.dart';
@@ -56,9 +61,8 @@ class AnalysisPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(analysisControllerProvider);
 
-    // Publish the result upwards on every terminal transition. Post-processing (the
-    // auto-trim and the poster) belongs to the controller: it must happen whether or not
-    // this panel is on screen, and it may replace the result with a rebased one.
+    // Publish the result upwards on every transition, so the overlay on the video always
+    // belongs to what this panel shows.
     ref.listen<AnalysisState>(analysisControllerProvider, (previous, next) {
       onResultChanged?.call(next is AnalysisReady ? next.result : null);
     });
@@ -75,6 +79,12 @@ class AnalysisPanel extends ConsumerWidget {
           totalFrames: totalFrames,
           onCancel: () => ref.read(analysisControllerProvider.notifier).cancel(),
         ),
+      AnalysisTrimReady(:final trim) => _TrimReadyPanel(
+        clip: clip,
+        trim: trim,
+        onAnalyse: () => _analyse(ref),
+        onUndo: () => ref.read(analysisControllerProvider.notifier).undoTrim(),
+      ),
       AnalysisReady(:final result) => _ResultPanel(
         clip: clip,
         result: result,
@@ -92,33 +102,122 @@ class AnalysisPanel extends ConsumerWidget {
     };
   }
 
-  Future<void> _run(WidgetRef ref) async {
+  Future<void> _run(WidgetRef ref) => ref
+      .read(analysisControllerProvider.notifier)
+      .run(clip: clip, exercise: _exercise(ref));
+
+  /// Analyses the clip as it is trimmed now, adjustments by hand included.
+  Future<void> _analyse(WidgetRef ref) => ref
+      .read(analysisControllerProvider.notifier)
+      .analyse(clip: clip, exercise: _exercise(ref));
+
+  Exercise? _exercise(WidgetRef ref) {
     final exercises = ref.read(exercisesProvider).value ?? const <Exercise>[];
-    final exerciseId = clip.exerciseId;
-    Exercise? exercise;
     for (final candidate in exercises) {
-      if (candidate.id == exerciseId) {
-        exercise = candidate;
-        break;
+      if (candidate.id == clip.exerciseId) {
+        return candidate;
       }
     }
-
-    await ref
-        .read(analysisControllerProvider.notifier)
-        .run(clip: clip, exercise: exercise);
+    return null;
   }
 }
 
-class _IdlePanel extends StatelessWidget {
+/// Shown between the automatic trim and the analysis.
+///
+/// The video above already plays the trimmed part, so the athlete can check it, keep a
+/// copy, and then start the analysis.
+class _TrimReadyPanel extends ConsumerWidget {
+  const _TrimReadyPanel({
+    required this.clip,
+    required this.trim,
+    required this.onAnalyse,
+    required this.onUndo,
+  });
+
+  final VideoClip clip;
+  final AutoTrimApplied trim;
+  final VoidCallback onAnalyse;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final textTheme = Theme.of(context).textTheme;
+    final isSaving =
+        ref.watch(saveTrimmedVideoControllerProvider)?.status ==
+        SaveTrimmedVideoStatus.saving;
+    // Once the athlete moves the handles, the count found earlier no longer applies.
+    final isAsDetected =
+        clip.trimStart == trim.clip.trimStart &&
+        clip.effectiveTrimEnd == trim.clip.effectiveTrimEnd;
+    final reps = trim.window.repCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(
+          isAsDetected
+              ? 'Trimmed to $reps rep${reps == 1 ? '' : 's'}'
+              : 'Trimmed by hand',
+          style: textTheme.titleMedium,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          '${Formatters.clipDuration(clip.trimmedDuration)} kept, '
+          '${Formatters.clipDuration(clip.duration - clip.trimmedDuration)} cut. '
+          'Check that every rep is in the video above. The full recording stays in '
+          'LiftJudge.',
+          style: textTheme.labelSmall,
+        ),
+        const SizedBox(height: AppSpacing.md),
+        SaveTrimmedVideoButton(clip: clip),
+        const SizedBox(height: AppSpacing.sm),
+        AppButton(
+          label: 'Analyse reps',
+          icon: Icons.analytics_rounded,
+          onPressed: isSaving ? null : onAnalyse,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            TextButton(
+              onPressed: isSaving
+                  ? null
+                  : () => context.push(AppRoutes.trimClipPath(clip.id)),
+              child: const Text('Adjust trim'),
+            ),
+            TextButton(
+              onPressed: isSaving ? null : onUndo,
+              child: const Text('Undo trim'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _IdlePanel extends ConsumerWidget {
   const _IdlePanel({required this.clip, required this.onRun});
 
   final VideoClip clip;
   final VoidCallback onRun;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final textTheme = Theme.of(context).textTheme;
-    final blocking = _blockingReason(clip);
+    final finder = ref.watch(setFinderProvider);
+    final blocking =
+        _blockingReason(clip) ??
+        (finder is SetFinderSearching ? 'Finding the set…' : null);
+    final isSaving =
+        ref.watch(saveTrimmedVideoControllerProvider)?.status ==
+        SaveTrimmedVideoStatus.saving;
+    // The set finder above offers its own copy.
+    final finderOffersSave =
+        finder is SetFinderTrimmed &&
+        !finder.isQuiet &&
+        finder.clipId == clip.id;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -127,10 +226,14 @@ class _IdlePanel extends StatelessWidget {
         // athlete sees are already the ones they asked for.
         AnalysisSetupCard(clip: clip),
         const SizedBox(height: AppSpacing.md),
+        if (clip.isTrimmed && !finderOffersSave) ...<Widget>[
+          SaveTrimmedVideoButton(clip: clip),
+          const SizedBox(height: AppSpacing.sm),
+        ],
         AppButton(
           label: blocking ?? 'Analyse reps',
           icon: Icons.analytics_rounded,
-          onPressed: blocking == null ? onRun : null,
+          onPressed: blocking == null && !isSaving ? onRun : null,
         ),
         const SizedBox(height: AppSpacing.sm),
         Text(
@@ -466,11 +569,11 @@ class _ResultPanelState extends ConsumerState<_ResultPanel> {
         _ResultActions(
           clip: widget.clip,
           result: result,
-          onWindowShifted: (delta) => widget.onResultRepublished?.call(
-            widget.result.withWindowShiftedBy(delta),
-          ),
-          onTrimReverted: () =>
-              widget.onResultRepublished?.call(widget.result),
+          // Going through the controller keeps the rep list, the charts and the video
+          // overlay on the same timeline.
+          onWindowShifted: (delta) => ref
+              .read(analysisControllerProvider.notifier)
+              .replaceResult(widget.result.withWindowShiftedBy(delta)),
         ),
       ],
     );
@@ -483,17 +586,14 @@ class _ResultActions extends ConsumerWidget {
     required this.clip,
     required this.result,
     this.onWindowShifted,
-    this.onTrimReverted,
   });
 
   final VideoClip clip;
   final AnalysisResult result;
 
-  /// Called with how far the window start moved forward after a trim.
+  /// Called with how far the window start moved: forward after a trim, back (negative)
+  /// after an undo.
   final ValueChanged<Duration>? onWindowShifted;
-
-  /// Called when a trim is undone, restoring the previous window.
-  final VoidCallback? onTrimReverted;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -503,7 +603,8 @@ class _ResultActions extends ConsumerWidget {
 
     final window = detectSetWindow(clip: clip, result: result);
     final canTrim =
-        window != null && AutoTrimPolicy.isWorthApplying(window, clip.duration);
+        window != null &&
+        AutoTrimPolicy.isWorthApplying(window, clip.trimmedDuration);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -511,7 +612,7 @@ class _ResultActions extends ConsumerWidget {
         if (canTrim && outcome == null)
           AppButton(
             label: 'Trim to set · removes '
-                '${Formatters.clipDuration(clip.duration - window.duration)}',
+                '${Formatters.clipDuration(clip.trimmedDuration - window.duration)}',
             icon: Icons.content_cut_rounded,
             tone: AppButtonTone.tonal,
             onPressed: () async {
@@ -527,7 +628,8 @@ class _ResultActions extends ConsumerWidget {
               _describeTrimOutcome(context, result);
             },
           ),
-        if (outcome is AutoTrimApplied) ...<Widget>[
+        if (outcome is AutoTrimApplied &&
+            outcome.clip.id == clip.id) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
           _InlineNotice(
             icon: Icons.check_circle_rounded,
@@ -540,7 +642,9 @@ class _ResultActions extends ConsumerWidget {
                 await ref
                     .read(autoTrimControllerProvider.notifier)
                     .undo(outcome);
-                onTrimReverted?.call();
+                onWindowShifted?.call(
+                  outcome.previousStart - clip.trimStart,
+                );
               },
               child: const Text('Undo'),
             ),

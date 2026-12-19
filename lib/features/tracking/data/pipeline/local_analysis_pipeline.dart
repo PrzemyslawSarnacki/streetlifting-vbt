@@ -20,6 +20,7 @@ import '../../domain/analysis/analysis_result.dart';
 import '../../domain/analysis/body_side.dart';
 import '../../domain/analysis/camera_motion.dart';
 import '../../domain/analysis/depth_judge.dart';
+import '../../domain/analysis/frame_evidence_cache.dart';
 import '../../domain/analysis/rep_judge.dart';
 import '../../domain/analysis/frame_geometry.dart';
 import '../../domain/analysis/joint_angles.dart';
@@ -166,10 +167,29 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
 
     final raw = <_RawFrame>[];
     final camera = CameraMotionEstimator();
-    final pending = Queue<(Duration, PoseFrame?, Future<PlateScan>)>();
+    final pending = Queue<(Duration, PoseFrame?, Future<PlateScan>, bool)>();
+    // Frames in [pending] whose rim search is still running; frames reused from an
+    // earlier pass do not count, or they would leave cores idle.
+    var searching = 0;
+    final seen = request.evidence?.clipId == clip.id ? request.evidence : null;
+    seen?.reused = 0;
     Future<void> collectOldest() async {
-      final (timestamp, pose, scanning) = pending.removeFirst();
+      final (timestamp, pose, scanning, searched) = pending.removeFirst();
       final scan = await scanning;
+      if (searched) {
+        searching--;
+      }
+      final fingerprint = scan.fingerprint;
+      if (seen != null && fingerprint != null) {
+        seen.store(
+          fingerprint,
+          CachedFrame(
+            pose: pose,
+            candidates: scan.candidates,
+            searchedForPlates: usePlates,
+          ),
+        );
+      }
       raw.add(
         _RawFrame(
           timestamp: timestamp,
@@ -199,12 +219,30 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
           adoptedFrameGeometry = true;
         }
 
+        // A frame an earlier pass already looked at needs neither the pose model nor the
+        // rim search, only its thumbnail for the camera-motion estimate.
+        final known = seen == null || seen.isEmpty
+            ? null
+            : await _known(frame, seen, usePlates);
+
         // Pose runs natively and in order; the rim search runs a few frames behind it on
         // other cores.
-        final scanning = _safeScan(frame, usePlates);
-        final pose = await _safePose(frame);
-        pending.add((frame.timestamp, pose, scanning));
-        if (pending.length >= AnalysisRun.parallelPlateScans) {
+        final PoseFrame? pose;
+        if (known != null) {
+          pose = known.pose;
+          pending.add((
+            frame.timestamp,
+            pose,
+            Future<PlateScan>.value(known.scan),
+            false,
+          ));
+        } else {
+          final scanning = _safeScan(frame, usePlates, fingerprint: seen != null);
+          searching++;
+          pose = await _safePose(frame);
+          pending.add((frame.timestamp, pose, scanning, true));
+        }
+        while (searching >= AnalysisRun.parallelPlateScans) {
           await collectOldest();
         }
 
@@ -398,15 +436,67 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     }
   }
 
-  Future<PlateScan> _safeScan(VideoFrame frame, bool enabled) async {
-    if (!enabled || !_plateDetector.isAvailable) {
-      return PlateScan.empty;
-    }
+  /// Scans for plates, or with plates off only fingerprints the frame when [fingerprint]
+  /// is asked for, so the frame can still be reused.
+  Future<PlateScan> _safeScan(
+    VideoFrame frame,
+    bool enabled, {
+    bool fingerprint = false,
+  }) async {
     try {
+      if (!enabled || !_plateDetector.isAvailable) {
+        if (!fingerprint) {
+          return PlateScan.empty;
+        }
+        final glance = await _plateDetector.glance(frame);
+        return glance == null
+            ? PlateScan.empty
+            : PlateScan(
+                candidates: const <PlateDetection>[],
+                thumbnail: glance.thumbnail,
+                fingerprint: glance.fingerprint,
+              );
+      }
       return await _plateDetector.scan(frame);
     } catch (_) {
       return PlateScan.empty;
     }
+  }
+
+  /// What an earlier pass found in this very picture, or `null`.
+  Future<({PoseFrame? pose, PlateScan scan})?> _known(
+    VideoFrame frame,
+    FrameEvidenceCache evidence,
+    bool usePlates,
+  ) async {
+    final FrameGlance? glance;
+    try {
+      glance = await _plateDetector.glance(frame);
+    } catch (_) {
+      return null;
+    }
+    final cached = glance == null ? null : evidence.lookup(glance.fingerprint);
+    if (glance == null ||
+        cached == null ||
+        (usePlates && !cached.searchedForPlates)) {
+      return null;
+    }
+    evidence.reused++;
+    final pose = cached.pose;
+    return (
+      pose: pose == null
+          ? null
+          : PoseFrame(
+              timestamp: frame.timestamp,
+              joints: pose.joints,
+              bodyScaleMeters: pose.bodyScaleMeters,
+            ),
+      scan: PlateScan(
+        candidates: usePlates ? cached.candidates : const <PlateDetection>[],
+        thumbnail: glance.thumbnail,
+        fingerprint: glance.fingerprint,
+      ),
+    );
   }
 
   /// The best track, or the one whose size the athlete confirmed.

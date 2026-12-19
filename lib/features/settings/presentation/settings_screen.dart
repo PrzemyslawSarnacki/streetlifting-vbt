@@ -299,8 +299,9 @@ class _PreferencesCard extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             title: const Text('Auto-trim video'),
             subtitle: const Text(
-              'Trims each clip to the detected set when analysis finishes. '
-              'Undo in one tap.',
+              'Trims each clip to the set before the analysis, cutting camera '
+              'setup and getting ready. You can save the trimmed video or undo the '
+              'cut first. "Find set" on the player does the same without analysing.',
             ),
           ),
           const Divider(height: AppSpacing.md),

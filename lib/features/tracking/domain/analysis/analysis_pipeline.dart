@@ -4,6 +4,7 @@ import '../../../../domain/entities/video_clip.dart';
 import '../pose_estimator.dart';
 import 'analysis_result.dart';
 import 'analysis_setup.dart';
+import 'frame_evidence_cache.dart';
 import 'video_frame.dart';
 
 /// How far a long-running analysis has progressed.
@@ -75,6 +76,7 @@ class AnalysisRequest {
     this.dipDepthStandard = DipDepthStandard.upperArmBelowHorizontal,
     this.setup = const AnalysisSetup(),
     this.plan,
+    this.evidence,
   });
 
   final VideoClip clip;
@@ -99,6 +101,10 @@ class AnalysisRequest {
   /// Explicit sampling plan. When `null` the pipeline derives one from the
   /// clip's trim window and measured frame rate.
   final VideoSamplingPlan? plan;
+
+  /// Frames an earlier pass over this clip already looked at, and where this pass
+  /// records its own. Frames found here are not searched again.
+  final FrameEvidenceCache? evidence;
 }
 
 /// Contract for the on-device analysis pipeline.

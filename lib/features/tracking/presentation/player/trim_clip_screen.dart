@@ -16,10 +16,12 @@ import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../domain/entities/video_clip.dart';
 import '../../application/auto_trim_controller.dart';
+import '../../application/set_finder_controller.dart';
 import '../../application/tracking_providers.dart';
 import '../../domain/analysis/set_window_detector.dart';
 import '../../domain/usecases/clip_use_cases.dart';
 import 'clip_video_view.dart';
+import 'set_finder_card.dart';
 import 'trim_timeline.dart';
 
 /// Manual (non-destructive) trim.
@@ -339,6 +341,24 @@ class _TrimBodyState extends ConsumerState<_TrimBody> {
     return (moment.inMicroseconds / total).clamp(0.0, 1.0);
   }
 
+  /// Whether the running search was started on this screen.
+  bool _searchedHere = false;
+
+  /// Searches the whole recording for the set and moves the handles to it.
+  void _findSet() {
+    _searchedHere = true;
+    unawaited(
+      ref
+          .read(setFinderProvider.notifier)
+          .find(
+            clip: _clip,
+            exercise: exerciseOfClip(ref, _clip),
+            apply: false,
+            quiet: true,
+          ),
+    );
+  }
+
   /// Applies a detected set window to both handles and previews its first frame.
   void _useDetectedWindow(SetWindow window) {
     setState(() {
@@ -367,6 +387,30 @@ class _TrimBodyState extends ConsumerState<_TrimBody> {
         detected != null &&
         ((_fractionOf(detected.start) - _startFraction).abs() > frameFraction ||
             (_fractionOf(detected.end) - _endFraction).abs() > frameFraction);
+
+    // A search started here moves the handles; saving stays the athlete's call.
+    final finder = ref.watch(setFinderProvider);
+    final isSearching =
+        finder is SetFinderSearching && finder.clipId == _clip.id;
+    ref.listen<SetFinderState>(setFinderProvider, (previous, next) {
+      if (previous is! SetFinderSearching ||
+          next is! SetFinderUnchanged ||
+          next.clipId != _clip.id ||
+          !_searchedHere) {
+        return;
+      }
+      _searchedHere = false;
+      final window = next.window;
+      if (window == null) {
+        context.showSnack('No reps found. Drag the handles instead.');
+        return;
+      }
+      _useDetectedWindow(window);
+      context.showSnack(
+        'Set found · ${window.repCount} rep${window.repCount == 1 ? '' : 's'}. '
+        'Check it, then save.',
+      );
+    });
 
     return Column(
       children: <Widget>[
@@ -437,12 +481,30 @@ class _TrimBodyState extends ConsumerState<_TrimBody> {
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                if (detectedDiffers) ...<Widget>[
+                if (isSearching) ...<Widget>[
+                  _SearchingBanner(
+                    fraction: finder.fraction,
+                    onCancel: () =>
+                        ref.read(setFinderProvider.notifier).cancel(),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ] else if (detectedDiffers) ...<Widget>[
                   _DetectedWindowBanner(
                     window: detected,
                     onApply: () => _useDetectedWindow(detected),
                   ),
                   const SizedBox(height: AppSpacing.sm),
+                ] else ...<Widget>[
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _saving || finder is SetFinderSearching
+                          ? null
+                          : _findSet,
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                      label: const Text('Find the set for me'),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
                 ],
                 TrimTimeline(
                   start: _startFraction,
@@ -541,6 +603,46 @@ class _DetectedWindowBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Progress of the set search started from this screen.
+class _SearchingBanner extends StatelessWidget {
+  const _SearchingBanner({required this.fraction, required this.onCancel});
+
+  final double? fraction;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'Finding your set…',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                child: LinearProgressIndicator(
+                  value: fraction,
+                  minHeight: 4,
+                  backgroundColor: AppColors.surfaceHigh,
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    AppColors.lime,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        TextButton(onPressed: onCancel, child: const Text('Cancel')),
+      ],
     );
   }
 }

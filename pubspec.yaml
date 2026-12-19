@@ -46,6 +46,8 @@ dependencies:
   intl: ^0.20.0
   image_picker: ^1.2.4
   image: ^4.13.1
+  # Saves a trimmed copy to the phone's gallery. Local only, no network.
+  gal: 3.0.1
 
 dev_dependencies:
   flutter_test:

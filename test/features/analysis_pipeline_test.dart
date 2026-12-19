@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lift_judge/domain/entities/exercise.dart';
@@ -7,6 +8,8 @@ import 'package:lift_judge/features/tracking/data/pipeline/local_analysis_pipeli
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_pipeline.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_result.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_setup.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/frame_evidence_cache.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/gray_image.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/plate_reference.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/plate_region.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/scale_calibration.dart';
@@ -149,6 +152,9 @@ class FixedPlateDetector implements PlateDetector {
   @override
   Future<PlateScan> scan(VideoFrame frame) async =>
       PlateScan(candidates: <PlateDetection>[?plate]);
+
+  @override
+  Future<FrameGlance?> glance(VideoFrame frame) async => null;
 }
 
 /// Plate detector that rides the bar through the same synthetic squat.
@@ -177,6 +183,9 @@ class SquatPlateDetector implements PlateDetector {
 
   @override
   String get backendName => 'fake squat plate';
+
+  @override
+  Future<FrameGlance?> glance(VideoFrame frame) async => null;
 
   @override
   bool get isAvailable => true;
@@ -249,7 +258,102 @@ AnalysisResult resultOf(AnalysisProgress progress) {
   return (progress as AnalysisSucceeded).result;
 }
 
+/// Counts the frames the pose model is asked about.
+class _CountingPose extends SquatPoseEstimator {
+  int calls = 0;
+
+  @override
+  Future<PoseFrame?> detect(VideoFrame frame) {
+    calls++;
+    return super.detect(frame);
+  }
+}
+
+/// A plate detector whose pictures are told apart by their time, the way real frames
+/// are told apart by their pixels.
+class _GlancingPlates extends SquatPlateDetector {
+  int scans = 0;
+
+  static int _fingerprint(VideoFrame frame) => frame.timestamp.inMilliseconds;
+
+  @override
+  Future<PlateScan> scan(VideoFrame frame) async {
+    scans++;
+    final scan = await super.scan(frame);
+    return PlateScan(candidates: scan.candidates, fingerprint: _fingerprint(frame));
+  }
+
+  @override
+  Future<FrameGlance?> glance(VideoFrame frame) async => FrameGlance(
+    fingerprint: _fingerprint(frame),
+    thumbnail: GrayImage(width: 2, height: 2, data: Float32List(4)),
+  );
+}
+
 void main() {
+  group('LocalAnalysisPipeline reusing an earlier pass', () {
+    final clip = buildVideoClip(frameRate: 30, duration: const Duration(seconds: 10));
+
+    Future<(AnalysisResult, int poses, int scans)> analyse({
+      FrameEvidenceCache? evidence,
+      int frameRate = 30,
+    }) async {
+      final pose = _CountingPose();
+      final plates = _GlancingPlates();
+      final pipeline = LocalAnalysisPipeline(
+        frameSource: FakeFrameSource(),
+        poseEstimator: pose,
+        plateDetector: plates,
+      );
+      late AnalysisProgress last;
+      await for (final event in pipeline.analyse(
+        AnalysisRequest(
+          clip: clip,
+          exercise: _squat,
+          athleteHeightMeters: 1.75,
+          evidence: evidence,
+          plan: VideoSamplingPlan.forWindow(
+            windowStart: Duration.zero,
+            windowEnd: clip.duration,
+            sourceFrameRate: 30,
+            targetFrameRate: frameRate,
+          ),
+        ),
+      )) {
+        last = event;
+      }
+      return (resultOf(last), pose.calls, plates.scans);
+    }
+
+    test('looks only at the frames the scan did not see, with the same result', () async {
+      final (alone, _, _) = await analyse();
+      final evidence = FrameEvidenceCache(clipId: clip.id);
+      await analyse(evidence: evidence, frameRate: 15);
+
+      final (reusing, poses, scans) = await analyse(evidence: evidence);
+
+      expect(evidence.reused, 150);
+      expect(poses, 150);
+      expect(scans, 150);
+      expect(reusing.repCount, alone.repCount);
+      for (var i = 0; i < alone.reps.length; i++) {
+        expect(
+          reusing.reps[i].metrics.meanConcentricVelocity,
+          alone.reps[i].metrics.meanConcentricVelocity,
+        );
+      }
+    });
+
+    test('ignores what was seen in another clip', () async {
+      final evidence = FrameEvidenceCache(clipId: 'another clip');
+      await analyse(evidence: evidence, frameRate: 15);
+
+      final (_, poses, _) = await analyse(evidence: evidence);
+
+      expect(poses, 300);
+    });
+  });
+
   group('LocalAnalysisPipeline happy path', () {
     test('detects one rep per squat cycle', () async {
       final result = resultOf(await runToCompletion(buildPipeline()));

@@ -109,6 +109,12 @@ abstract final class TrimmingLimits {
   /// "trim" that keeps 99% of the clip does not look like an edit.
   static const Duration edgeSnapTolerance = Duration(milliseconds: 150);
 
+  /// Extra footage a lossless copy may start with before it is re-encoded instead.
+  ///
+  /// A copy can only begin on a keyframe. Phones write one about every second, so the
+  /// extra is normally under a second. Some re-compressed videos have one every ten.
+  static const Duration maximumCopyOverrun = Duration(seconds: 2);
+
   /// Width of the draggable trim handles (logical pixels).
   static const double handleWidth = 22;
 

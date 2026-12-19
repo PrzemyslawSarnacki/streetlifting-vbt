@@ -1,7 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lift_judge/core/constants/analysis_constants.dart';
+import 'package:lift_judge/domain/entities/exercise.dart';
+import 'package:lift_judge/domain/entities/rep.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/analysis_profile.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/analysis_result.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/tracking_strategy.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/motion_series.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/scale_calibration.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/tracked_point.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/rep_segmentation.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/set_window_detector.dart';
+
+import '../support/fixtures.dart';
+import '../support/signal_fixtures.dart';
 
 /// Builds a segment at a given absolute time, so window maths is checkable by hand.
 RepSegment segmentAt({
@@ -45,6 +56,8 @@ List<RepSegment> threeRepSet({int offsetMs = 0}) => <RepSegment>[
 ];
 
 void main() {
+  _setScanTests();
+
   const detector = SetWindowDetector();
 
   group('SetWindowDetector window bounds', () {
@@ -172,18 +185,8 @@ void main() {
       // 3 reps, a 60 s pause, then 2 reps: the 3-rep group wins.
       final segments = <RepSegment>[
         ...threeRepSet(),
-        segmentAt(
-          index: 3,
-          startMs: 83000,
-          bottomMs: 84000,
-          endMs: 85000,
-        ),
-        segmentAt(
-          index: 4,
-          startMs: 87000,
-          bottomMs: 88000,
-          endMs: 89000,
-        ),
+        segmentAt(index: 3, startMs: 83000, bottomMs: 84000, endMs: 85000),
+        segmentAt(index: 4, startMs: 87000, bottomMs: 88000, endMs: 89000),
       ];
 
       final window = detector.detect(
@@ -243,10 +246,7 @@ void main() {
 
     test('returns nothing for a zero-length clip', () {
       expect(
-        detector.detect(
-          segments: threeRepSet(),
-          clipDuration: Duration.zero,
-        ),
+        detector.detect(segments: threeRepSet(), clipDuration: Duration.zero),
         isNull,
       );
     });
@@ -289,8 +289,14 @@ void main() {
         clipDuration: const Duration(seconds: 40),
       );
 
-      expect(window!.start, const Duration(seconds: 10) - MediaProcessing.trimLeadIn);
-      expect(window.end, const Duration(seconds: 23) + MediaProcessing.trimLeadOut);
+      expect(
+        window!.start,
+        const Duration(seconds: 10) - MediaProcessing.trimLeadIn,
+      );
+      expect(
+        window.end,
+        const Duration(seconds: 23) + MediaProcessing.trimLeadOut,
+      );
     });
 
     test('clamps to the clip bounds', () {
@@ -326,7 +332,10 @@ void main() {
       );
 
       expect(
-        AutoTrimPolicy.isWorthApplying(window!, const Duration(milliseconds: 3500)),
+        AutoTrimPolicy.isWorthApplying(
+          window!,
+          const Duration(milliseconds: 3500),
+        ),
         isFalse,
       );
     });
@@ -360,7 +369,276 @@ void main() {
         repCount: 0,
       );
 
-      expect(AutoTrimPolicy.isWorthApplying(empty, const Duration(seconds: 10)), isFalse);
+      expect(
+        AutoTrimPolicy.isWorthApplying(empty, const Duration(seconds: 10)),
+        isFalse,
+      );
+    });
+  });
+}
+
+/// A rep of the quick pass. Times in seconds from the start of the recording.
+Rep _scanned(
+  int index, {
+  required double start,
+  required double arrival,
+  required double bottom,
+  required double end,
+  double travel = 0.40,
+}) {
+  Duration at(double seconds) =>
+      Duration(milliseconds: (seconds * 1000).round());
+  return buildRep(
+    index: index,
+    startOffset: at(start),
+    endOffset: at(end),
+    metrics: buildMetrics(
+      romMeters: travel,
+      eccentricDuration: at(arrival) - at(start),
+      concentricDuration: at(end) - at(bottom),
+    ),
+  );
+}
+
+/// The bar's height sampled at 7.5 fps over [seconds], from [height] (metres, 0 = top).
+List<MotionSample> _trace(double seconds, double Function(double t) height) => [
+  for (var i = 0; i * 4 / 30 <= seconds; i++)
+    MotionSample(
+      timestamp: Duration(microseconds: (i * 4 / 30 * 1e6).round()),
+      positionMeters: height(i * 4 / 30),
+      velocityMps: 0,
+    ),
+];
+
+/// Down from [from] to [bottom] seconds, back up by [top]: one rep of [depth] metres.
+double _dip(
+  double t,
+  double from,
+  double bottom,
+  double top, {
+  double depth = 0.40,
+}) {
+  if (t <= from || t >= top) {
+    return 0;
+  }
+  return t < bottom
+      ? -depth * (t - from) / (bottom - from)
+      : -depth * (top - t) / (top - bottom);
+}
+
+AnalysisResult _scan(
+  List<Rep> reps, {
+  List<MotionSample> series = const <MotionSample>[],
+  MovementPattern movement = MovementPattern.dip,
+}) {
+  return AnalysisResult(
+    clip: buildVideoClip(duration: const Duration(seconds: 60)),
+    profile: AnalysisProfile(
+      movement: movement,
+      label: 'test',
+      landmarkChain: LandmarkTrackedPointStrategy.torsoFirst,
+      usePlateDetection: true,
+      depthRule: DepthRule.none,
+      minimumAmplitudeMeters: 0.1,
+    ),
+    reps: reps,
+    metrics: buildMetrics(),
+    calibration: ScaleCalibration.none,
+    trackedSource: TrackedPointSource.plate,
+    coverage: 0.9,
+    frameRate: 7.5,
+    discardedReps: 0,
+    processedFrames: 450,
+    elapsed: Duration.zero,
+    backendName: 'test',
+    motionSeries: series,
+  );
+}
+
+void _setScanTests() {
+  const detector = SetWindowDetector();
+  const clipDuration = Duration(seconds: 60);
+  const lead = MediaProcessing.setLeadIn;
+  const tail = MediaProcessing.setLeadOut;
+  Duration at(double seconds) =>
+      Duration(milliseconds: (seconds * 1000).round());
+
+  SetWindow? find(AnalysisResult scan) => detector.fromScan(
+    scan: scan,
+    origin: Duration.zero,
+    clipDuration: clipDuration,
+  );
+
+  group('SetWindowDetector.fromScan', () {
+    test('cuts the wait at the top, however long it fidgets', () {
+      // Hanging on the bars from 4 s with small adjustments; the descent starts at 20 s.
+      // The segmenter puts the rep's start back at 15 s, where the bar last moved.
+      final scan = _scan(
+        <Rep>[_scanned(0, start: 15, arrival: 21, bottom: 21.2, end: 26)],
+        series: _trace(30, (t) {
+          if (t < 4) return -0.30 * (1 - t / 4);
+          if (t < 20) return 0.006 * ((t * 7.5).round().isEven ? 1 : -1);
+          return _dip(t, 20, 21.2, 22.6);
+        }),
+      );
+
+      final window = find(scan)!;
+      expect(window.repCount, 1);
+      expect(
+        window.start.inMilliseconds,
+        inInclusiveRange(
+          (at(19.6) - lead).inMilliseconds,
+          (at(20) - lead).inMilliseconds,
+        ),
+      );
+      expect(
+        window.end.inMilliseconds,
+        inInclusiveRange(
+          (at(22.4) + tail).inMilliseconds,
+          (at(22.6) + tail).inMilliseconds,
+        ),
+      );
+    });
+
+    test('ends at the last lockout, not after standing around', () {
+      final scan = _scan(<Rep>[
+        _scanned(0, start: 5, arrival: 6, bottom: 6, end: 7.5),
+        _scanned(1, start: 8, arrival: 9, bottom: 9, end: 18),
+      ], series: _trace(20, (t) => _dip(t, 5, 6, 7.5) + _dip(t, 8, 9, 10.5)));
+
+      final window = find(scan)!;
+      expect(window.repCount, 2);
+      expect(
+        window.end.inMilliseconds,
+        inInclusiveRange(
+          (at(10.3) + tail).inMilliseconds,
+          (at(10.5) + tail).inMilliseconds,
+        ),
+      );
+    });
+
+    test('drops stepping onto the dip bars before the set', () {
+      // A rise of 0.35 m with no descent: the athlete climbing up at 6 s.
+      final scan = _scan(<Rep>[
+        _scanned(0, start: 6, arrival: 6, bottom: 6, end: 7, travel: 0.35),
+        _scanned(1, start: 12, arrival: 13, bottom: 13, end: 14.5),
+        _scanned(2, start: 15, arrival: 16, bottom: 16, end: 17.5),
+        _scanned(3, start: 18, arrival: 19, bottom: 19, end: 20.5),
+      ]);
+
+      final window = find(scan)!;
+      expect(window.repCount, 3);
+      expect(window.filteredRepCount, 1);
+      expect(window.start, at(12) - lead);
+    });
+
+    test('keeps a first rep whose descent was not filmed', () {
+      final scan = _scan(<Rep>[
+        _scanned(0, start: 0.1, arrival: 0.1, bottom: 0.1, end: 1.5),
+        _scanned(1, start: 2, arrival: 3, bottom: 3, end: 4.5),
+      ]);
+
+      expect(find(scan)!.repCount, 2);
+    });
+
+    test('drops an unrack and a re-rack around a squat set', () {
+      final scan = _scan(<Rep>[
+        // Lifting the bar out of the hooks: a few centimetres.
+        _scanned(
+          0,
+          start: 8,
+          arrival: 8.3,
+          bottom: 8.3,
+          end: 8.8,
+          travel: 0.08,
+        ),
+        _scanned(
+          1,
+          start: 12,
+          arrival: 13,
+          bottom: 13,
+          end: 14.5,
+          travel: 0.55,
+        ),
+        _scanned(
+          2,
+          start: 15,
+          arrival: 16,
+          bottom: 16,
+          end: 17.5,
+          travel: 0.57,
+        ),
+        _scanned(
+          3,
+          start: 18,
+          arrival: 19,
+          bottom: 19,
+          end: 20.5,
+          travel: 0.52,
+        ),
+        // Walking it back in and setting it down.
+        _scanned(
+          4,
+          start: 22,
+          arrival: 22.4,
+          bottom: 22.4,
+          end: 23,
+          travel: 0.10,
+        ),
+      ], movement: MovementPattern.squat);
+
+      final window = find(scan)!;
+      expect(window.repCount, 3);
+      expect(window.start, at(12) - lead);
+      expect(window.end, at(20.5) + tail);
+    });
+
+    test('keeps a grinding last rep with less travel', () {
+      final scan = _scan(<Rep>[
+        _scanned(0, start: 2, arrival: 3, bottom: 3, end: 4.5, travel: 0.40),
+        _scanned(1, start: 5, arrival: 6, bottom: 6, end: 7.5, travel: 0.40),
+        _scanned(2, start: 8, arrival: 9, bottom: 9.5, end: 13, travel: 0.25),
+      ]);
+
+      final window = find(scan)!;
+      expect(window.repCount, 3);
+      expect(window.end, at(13) + tail);
+    });
+
+    test('keeps the larger of two sets far apart', () {
+      final scan = _scan(<Rep>[
+        _scanned(0, start: 1, arrival: 2, bottom: 2, end: 3.5),
+        for (var i = 0; i < 3; i++)
+          _scanned(
+            i + 1,
+            start: 50 + i * 3.0,
+            arrival: 51 + i * 3.0,
+            bottom: 51 + i * 3.0,
+            end: 52.5 + i * 3.0,
+          ),
+      ]);
+
+      final window = find(scan)!;
+      expect(window.repCount, 3);
+      expect(window.start, at(50) - lead);
+      expect(window.end, at(58.5) + tail);
+    });
+
+    test('reads rep times from the origin of the scan', () {
+      final scan = _scan(<Rep>[
+        _scanned(0, start: 2, arrival: 3, bottom: 3, end: 4.5),
+      ]);
+      final window = detector.fromScan(
+        scan: scan,
+        origin: const Duration(seconds: 10),
+        clipDuration: clipDuration,
+      )!;
+      expect(window.start, at(12) - lead);
+      expect(window.end, at(14.5) + tail);
+    });
+
+    test('finds nothing without reps', () {
+      expect(find(_scan(const <Rep>[])), isNull);
     });
   });
 }

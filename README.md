@@ -38,13 +38,14 @@ teaches the one thing the app cannot correct — how to film.
 | **Kinematics** | Mean & peak concentric velocity, ROM, eccentric velocity, pause, velocity loss |
 | **Rep judging** | Squat hip-vs-knee or dip shoulder-vs-elbow depth, lockout, and no downward movement, each with its reason |
 | **Path overlay** | Movement path drawn on the video, coloured by velocity zone |
-| **Auto-trim** | Applies the detected set on analysis completion (setting-controlled), 1.5 s lead-in / 1.0 s lead-out, one-tap undo |
+| **Auto-trim** | Finds the reps in a quick first pass and cuts the clip to them before the analysis (setting-controlled), 1.5 s lead-in / 1.0 s lead-out. Then waits, so the trimmed video can be checked, saved, adjusted or undone |
+| **Save trimmed video** | Writes the trimmed part to the phone's gallery, without re-encoding in the normal case. The full recording stays in the app |
 | **Fine-tune** | Draggable two-handle timeline with a **live frame preview while dragging**, one-frame nudge buttons, "use detected set", frame-snapped, non-destructive |
 | **Configurable dip standard** | Upper-arm-parallel or shoulder-below-elbow, persisted in settings |
 | **Dip: plate velocity, elbow depth** | Velocity comes from the hanging plate (a physical object in the image); depth still judged at the elbow |
 | **Plate as the reference** | A detected plate outranks every body-derived scale, and is offered for confirmation with the frame it was found in |
 | **Plate confirmation** | Ring drawn on the stored still; pick which plate or switch diameter (450/400/350/325/250 mm) and every metric is re-derived instantly |
-| **Setup before the run** | Plate size, plate on/off and trim-to-the-set are chosen before analysing, so the first numbers shown are already corrected |
+| **Setup before the run** | Plate size, plate on/off and trim-to-the-reps are chosen before analysing, so the first numbers shown are already corrected |
 | **Manual plate marking** | Circle the plate on the video; only a plate that passes through that circle is tracked, and velocity is measured from that object only |
 | **Rotation-correct display and geometry** | Portrait clips (landscape coded frame plus a 90° flag) are no longer stretched in the player, the trim preview or the analysis geometry |
 | **Athlete parameters** | Height, bodyweight, name and experience editable in Settings and offered during onboarding |
@@ -62,7 +63,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Onboarding teaches filming** | Side-vs-front diagram plus the three setup rules, before any numbers are shown |
 | **RPE preferences** | Estimation can be switched off entirely; reps-in-reserve is independently toggleable |
 | **Repository decode cache** | `LiftSet` rows are decoded once per change instead of once per read, with count-based invalidation for out-of-band writes |
-| Tests | 485 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity |
+| Tests | 535 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, set finding, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity |
 
 See [Roadmap](#roadmap) for what is deliberately left for a later phase.
 
@@ -289,13 +290,13 @@ Deliberately not delivered, and why:
   directory and the path is shown. Wiring `share_plus` is a dependency addition and an
   iOS/Android configuration change that deserves its own review, and an unshared file the
   athlete can find is more honest than a share sheet that fails silently.
-* **Physical (byte-level) trimming.** Trimming stays metadata-based on purpose: undoing a
-  trim must not require re-encoding, and analysis only ever reads the window it needs.
+* **Replacing the recording with the trimmed video.** The trim inside the app stays metadata, so
+  undoing it is instant. *Save trimmed video* writes a separate copy to the gallery.
 
 `google_mlkit_pose_detection` is the only inference dependency actually called. `tflite_flutter`
 is declared for a future custom model and is never invoked. `ffmpeg_kit_flutter_new` is used
 for frame extraction and, behind `ENABLE_FFMPEG_EXPORT`, for burning the bar path into an
-exported video; trimming itself stays metadata-based (see below).
+exported video. It also writes the copy for *Save trimmed video*, which `gal` adds to the gallery.
 
 ---
 
@@ -305,7 +306,7 @@ exported video; trimming itself stays metadata-based (see below).
 * **Riverpod as the DI container** — no `GetIt` + `Provider` duplication; overrides make widget tests trivial.
 * **Shared kernel for entities** — `Exercise`, `Metrics` etc. are consumed by three features; duplicating them per feature would fragment the model.
 * **No magic numbers** — pacing, thresholds, fps, bitrates, trim limits and tolerance values live in `core/constants/` (`analysis_constants.dart`, `media_constants.dart`). Coaching thresholds are configurable, not inlined.
-* **Non-destructive trimming** — a trim stores `trimStart`/`trimEnd`; nothing is re-encoded. It is instant on a 1080p60 file, lossless, reversible, and the analysis pipeline consumes the same window. Physical export is opt-in (`ENABLE_FFMPEG_EXPORT`) because it pulls a large native binary.
+* **Non-destructive trimming** — a trim stores `trimStart`/`trimEnd`; nothing is re-encoded. It is instant on a 1080p60 file, lossless, reversible, and the analysis pipeline consumes the same window. *Save trimmed video* is a separate copy for the gallery.
 * **Timestamps, not frame indices, drive analysis** — variable-frame-rate phone captures and dropped frames make `index / fps` wrong by enough to corrupt velocity. `VideoFrame.timestamp` is the only clock the pipeline trusts.
 * **Never up-sample** — when the source is slower than the analysis target, the plan processes every frame instead of duplicating. Duplicated frames fabricate motion and bias peak velocity low.
 * **Copy into the library, never reference in place** — camera output lives in an OS-purgeable cache and gallery picks are system-managed. Owning the bytes is the only way the library survives.
@@ -321,7 +322,7 @@ exported video; trimming itself stays metadata-based (see below).
 * **Scale may be a guess, the body may not** — a clip with no plate and no usable height still gets an *assumed* scale, clearly marked unverified, because a measurement the athlete can correct beats a refusal. A clip where almost no pose was found fails instead, with filming advice, because there is nothing to measure.
 * **Depth and velocity are independent** — a plate gives excellent velocity and says nothing about hip position. The app reports "0.62 m/s, depth unclear" rather than inferring one from the other.
 * **Two-phase analysis** — calibration cannot be known until enough frames are seen, so frames are collected first and measured after. An online estimate would put a discontinuity in the position series and corrupt the derivative the app exists to compute.
-* **Auto-trim proposes, never decides** — trimming immediately would rewrite a clip the athlete never agreed to and leave the fine-tune screen correcting a window they did not choose. Detection produces a window plus the footage it would remove; applying is one tap and undo is one more.
+* **Auto-trim stops before the analysis** — the cut is made automatically, but the run then waits. A missed rep is easiest to spot while watching the trimmed clip, and only then can it still be analysed. Adjusting or undoing is one tap, and a clip that is already trimmed is never cut again.
 * **Set boundaries are time-based, not count-based** — a clip is not a set. Reps are grouped by gap, and the largest group wins, because a stray single has one rep against the working set's five. The 45 s threshold is a constant, so a superset rest stays inside one set.
 * **Depth is stored per rep, not per set** — a set is not uniformly legal. Persisting only an aggregate would make "which rep was high?" unanswerable later, which is the question the athlete actually asks.
 * **Three verdict states, not two** — an occluded rep is amber "unclear", never green. Green would credit a rep that was never judged; red would fail one that may have been legal.
@@ -344,7 +345,8 @@ flutter build apk --release
 aapt2 dump permissions build/app/outputs/flutter-apk/app-release.apk
 # → CAMERA, RECORD_AUDIO, WAKE_LOCK, FOREGROUND_SERVICE, READ_PHONE_STATE
 #   No INTERNET. No ACCESS_NETWORK_STATE.
-#   No READ/WRITE_EXTERNAL_STORAGE. No RECEIVE_BOOT_COMPLETED.
+#   No READ_EXTERNAL_STORAGE. No RECEIVE_BOOT_COMPLETED.
+#   WRITE_EXTERNAL_STORAGE only with maxSdkVersion 28.
 ```
 
 Remaining permissions, and why each exists:
@@ -354,6 +356,7 @@ Remaining permissions, and why each exists:
 | `CAMERA` | Records a set. |
 | `RECORD_AUDIO` | Declared so a `CAPTURE_AUDIO` build works without a second manifest change; audio capture is off by default. |
 | `WAKE_LOCK`, `FOREGROUND_SERVICE` | Stop the OS killing a multi-minute frame-extraction or export run. |
+| `WRITE_EXTERNAL_STORAGE` (Android 9 and older) | Needed there to save a trimmed video to the gallery. Newer versions need no permission for it. |
 | `READ_PHONE_STATE` | Declared by `ffmpeg-kit`. Left in on purpose rather than removed speculatively — nothing in this app reads telephony state, but the alternative is a permission-denied crash inside the encoder on some devices. It is the one permission here that is inherited rather than wanted, and it is called out rather than glossed over. |
 
 Three permissions were **removed** in Phase 6 because nothing used them:

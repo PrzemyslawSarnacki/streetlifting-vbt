@@ -32,9 +32,8 @@
 
          * The gallery import goes through the system photo picker (SAF), which needs
            no storage permission at all.
-         * Every file LiftJudge reads or writes lives in the app's own private
-           directory, so `WRITE_EXTERNAL_STORAGE` (a no-op above API 28 anyway) and
-           `READ_EXTERNAL_STORAGE` grant access we never ask for.
+         * Every file LiftJudge reads lives in the app's own private directory, so
+           `READ_EXTERNAL_STORAGE` grants access we never ask for.
          * `RECEIVE_BOOT_COMPLETED` is declared by ffmpeg-kit for its optional
            background-job mode, which this app does not use: exports run in the
            foreground with a `FOREGROUND_SERVICE`.
@@ -45,9 +44,12 @@
          crash during export on some devices for a permission that never leaves the
          handset.
     -->
+    <!-- Saving a trimmed clip to the gallery needs this on Android 9 and older only;
+         newer versions let an app add its own videos without any permission. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        tools:node="remove" />
+        android:maxSdkVersion="28"
+        tools:node="replace" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         tools:node="remove" />

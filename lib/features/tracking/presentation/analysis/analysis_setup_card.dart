@@ -20,10 +20,9 @@ import '../../application/analysis_setup_controller.dart';
 /// meant reading a wrong velocity first. Making the choices explicit up front is the
 /// difference between a measurement and a guess.
 ///
-/// The trim row reports the current window rather than offering auto-detection: finding
-/// the set needs the reps, so "trim to the set" is inherently post-analysis. What the
-/// athlete can do now is trim by hand with frame-stepping, which is why the button opens
-/// the existing trim screen.
+/// With "Trim to the reps" on, the button first finds the reps and cuts the clip to them,
+/// then waits. The clip window row is for trimming by hand instead; a clip that is already
+/// trimmed is never cut again automatically.
 class AnalysisSetupCard extends ConsumerWidget {
   const AnalysisSetupCard({super.key, required this.clip});
 
@@ -190,11 +189,14 @@ class AnalysisSetupCard extends ConsumerWidget {
                 ],
               ),
               Text(
-                autoTrim
-                    ? 'The walk-in and the rest between clips are cut away as soon '
-                          'as the reps are detected. Undo stays available.'
-                    : 'The clip is left exactly as recorded. You can still trim it '
-                          'by hand.',
+                !autoTrim
+                    ? 'The clip is left exactly as recorded. You can still trim it '
+                          'by hand.'
+                    : isTrimmed
+                    ? 'This clip is already trimmed, so it is analysed as it is.'
+                    : 'LiftJudge finds your set first and cuts the setup before it '
+                          'and everything after it. You can save the trimmed video, '
+                          'adjust it or undo it before the analysis starts.',
                 style: textTheme.labelSmall,
               ),
             ],
@@ -228,11 +230,9 @@ class AnalysisSetupCard extends ConsumerWidget {
                     Text('Clip window', style: textTheme.titleSmall),
                     Text(
                       isTrimmed
-                          ? '${Formatters.clipDuration(clip.trimmedDuration)} '
-                                'selected · trims to the set automatically after '
-                                'analysis.'
-                          : 'Whole clip (${Formatters.clipDuration(clip.duration)}) '
-                                '· trims to the set automatically after analysis.',
+                          ? '${Formatters.clipDuration(clip.trimmedDuration)} of '
+                                '${Formatters.clipDuration(clip.duration)} selected.'
+                          : 'Whole clip (${Formatters.clipDuration(clip.duration)}).',
                       style: textTheme.labelSmall,
                     ),
                   ],

@@ -119,7 +119,7 @@ class PlateDetection {
 
 /// Everything one frame contributes to plate tracking.
 class PlateScan {
-  const PlateScan({required this.candidates, this.thumbnail});
+  const PlateScan({required this.candidates, this.thumbnail, this.fingerprint});
 
   static const PlateScan empty = PlateScan(candidates: <PlateDetection>[]);
 
@@ -128,6 +128,21 @@ class PlateScan {
 
   /// Small greyscale copy of the frame, used to measure camera movement.
   final GrayImage? thumbnail;
+
+  /// Identifies the frame's pixels; see [FrameGlance.fingerprint].
+  final int? fingerprint;
+}
+
+/// What can be learned from a frame without searching it.
+class FrameGlance {
+  const FrameGlance({required this.fingerprint, required this.thumbnail});
+
+  /// Hash of the frame's pixels as the plate search sees them. Two frames with the same
+  /// fingerprint are the same picture, so what was found in one holds for the other.
+  final int fingerprint;
+
+  /// Small greyscale copy of the frame, used to measure camera movement.
+  final GrayImage thumbnail;
 }
 
 /// Contract for finding plate candidates in one frame.
@@ -147,4 +162,9 @@ abstract interface class PlateDetector {
   /// Calls may overlap. Implementations must read the frame file before their first
   /// asynchronous gap, because it may be gone afterwards.
   Future<PlateScan> scan(VideoFrame frame);
+
+  /// Fingerprints [frame] and makes its thumbnail, without the search, so a result from
+  /// an earlier pass over the same picture can be reused. `null` when that would not be
+  /// much cheaper than [scan].
+  Future<FrameGlance?> glance(VideoFrame frame);
 }

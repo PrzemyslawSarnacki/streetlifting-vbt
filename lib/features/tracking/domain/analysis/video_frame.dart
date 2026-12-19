@@ -14,6 +14,7 @@ class VideoFrame {
     required this.height,
     this.bytes,
     this.filePath,
+    this.lumaFilePath,
     this.rotationDegrees = 0,
   });
 
@@ -40,6 +41,10 @@ class VideoFrame {
   /// reliable input on both platforms (it avoids colour-format conversion
   /// entirely). Preferred over [bytes] when both are present.
   final String? filePath;
+
+  /// The same frame as a small binary PGM (8-bit grayscale), when the decoder writes
+  /// one: the plate search reads it instead of decoding [filePath].
+  final String? lumaFilePath;
 
   final int rotationDegrees;
 

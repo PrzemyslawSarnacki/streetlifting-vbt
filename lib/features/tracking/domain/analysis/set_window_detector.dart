@@ -1,5 +1,10 @@
+import 'dart:math' as math;
+
 import '../../../../core/constants/analysis_constants.dart';
 import '../../../../core/constants/media_constants.dart';
+import '../../../../domain/entities/exercise.dart';
+import 'analysis_result.dart';
+import 'motion_series.dart';
 import 'rep_segmentation.dart';
 
 /// The detected boundaries of one set inside a clip.
@@ -185,6 +190,194 @@ class SetWindowDetector {
     return best;
   }
 
+  /// Finds the set in a quick pass over the clip and returns the window to keep.
+  ///
+  /// [scan] was run over the clip from [origin] on; its rep times are relative to
+  /// [origin].
+  ///
+  /// What it cuts:
+  ///
+  /// * **Movements that are not reps of the set.** Reps are grouped by time gap and the
+  ///   largest group kept. At either end of it, a "rep" is dropped when it is setup
+  ///   rather than lifting: for a lift that starts with the descent (squat, bench, dip),
+  ///   a rise with no descent before it in the middle of the footage (stepping onto the
+  ///   dip bars), or travel far from the other reps' (an unrack, a re-rack). A rep
+  ///   filmed while the phone moved is kept: the athlete may steady the phone mid-set.
+  /// * **Waiting at the top.** The window starts at the last moment the bar was still
+  ///   at the top before the first descent, however long or fidgety the wait before it,
+  ///   and ends when the last rep reaches lockout. [leadIn] and [leadOut] are kept on
+  ///   either side.
+  ///
+  /// Returns `null` when no rep was found.
+  SetWindow? fromScan({
+    required AnalysisResult scan,
+    required Duration origin,
+    required Duration clipDuration,
+    Duration leadIn = MediaProcessing.setLeadIn,
+    Duration leadOut = MediaProcessing.setLeadOut,
+  }) {
+    final reps = <_ScannedRep>[
+      for (final rep in scan.reps)
+        _ScannedRep(
+          start: rep.startOffset,
+          arrival: rep.startOffset + rep.metrics.eccentricDuration,
+          bottom: rep.endOffset - rep.metrics.concentricDuration,
+          end: rep.endOffset,
+          travelMeters: rep.metrics.romMeters,
+        ),
+    ]..sort((a, b) => a.start.compareTo(b.start));
+    if (reps.isEmpty || clipDuration <= Duration.zero) {
+      return null;
+    }
+
+    final groups = <List<_ScannedRep>>[
+      <_ScannedRep>[reps.first],
+    ];
+    for (final rep in reps.skip(1)) {
+      final gap = (rep.start - groups.last.last.end).inMilliseconds / 1000;
+      if (gap > maximumRepGapSeconds) {
+        groups.add(<_ScannedRep>[]);
+      }
+      groups.last.add(rep);
+    }
+    var set = groups.first;
+    for (final group in groups.skip(1)) {
+      if (group.length >= set.length) {
+        set = group;
+      }
+    }
+    set = List<_ScannedRep>.of(set);
+
+    final descentFirst = switch (scan.profile.movement) {
+      MovementPattern.squat ||
+      MovementPattern.benchPress ||
+      MovementPattern.dip => true,
+      _ => false,
+    };
+    bool isSetup(_ScannedRep rep, {required bool first}) {
+      final others = <_ScannedRep>[
+        for (final other in set)
+          if (!identical(other, rep)) other,
+      ];
+      if (others.isEmpty) {
+        return false;
+      }
+      // A rise out of nothing, with footage before it, in a set whose reps do start by
+      // going down: stepping up, not lifting. At the very start of the clip it may be a
+      // real rep whose descent was not filmed.
+      if (first &&
+          descentFirst &&
+          rep.arrival - rep.start < _noDescent &&
+          rep.start > _clipStartSlack &&
+          others.every((other) => other.arrival - other.start >= _noDescent)) {
+        return true;
+      }
+      if (others.length >= 2) {
+        final travels = <double>[for (final other in others) other.travelMeters]
+          ..sort();
+        final typical = travels[travels.length ~/ 2];
+        if (typical > 0 &&
+            (rep.travelMeters < typical * _minimumTravelRatio ||
+                rep.travelMeters > typical * _maximumTravelRatio)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    var changed = true;
+    while (changed && set.length > 1) {
+      changed = false;
+      if (isSetup(set.first, first: true)) {
+        set.removeAt(0);
+        changed = true;
+      } else if (isSetup(set.last, first: false)) {
+        set.removeLast();
+        changed = true;
+      }
+    }
+
+    final first = set.first;
+    final last = set.last;
+    final onset = _descentOnset(scan.motionSeries, first);
+    final lockout = _lockoutReached(scan.motionSeries, last);
+
+    final start = math.max(0, (origin + onset - leadIn).inMilliseconds);
+    final end = math.min(
+      clipDuration.inMilliseconds,
+      (origin + lockout + leadOut).inMilliseconds,
+    );
+    if (end <= start) {
+      return null;
+    }
+    return SetWindow(
+      start: Duration(milliseconds: start),
+      end: Duration(milliseconds: end),
+      repCount: set.length,
+      filteredRepCount: reps.length - set.length,
+    );
+  }
+
+  /// A descent shorter than this is no descent.
+  static const Duration _noDescent = Duration(milliseconds: 100);
+
+  /// A rep starting this close to the clip's start may have had its descent cut off.
+  static const Duration _clipStartSlack = Duration(milliseconds: 500);
+
+  /// Travel, relative to the set's other reps, outside which an edge "rep" is setup.
+  ///
+  /// Wide on purpose: a grinding last rep or a failed one is still part of the set.
+  static const double _minimumTravelRatio = 0.45;
+  static const double _maximumTravelRatio = 2.2;
+
+  /// How far below the top the bar must be before the descent counts as started.
+  static double _band(double travelMeters) =>
+      math.max(0.03, travelMeters * 0.08);
+
+  /// The last moment the bar was still at the top before [rep]'s descent.
+  static Duration _descentOnset(List<MotionSample> series, _ScannedRep rep) {
+    if (rep.arrival <= rep.start) {
+      return rep.start;
+    }
+    final before = <MotionSample>[
+      for (final sample in series)
+        if (sample.timestamp >= rep.start && sample.timestamp <= rep.arrival)
+          sample,
+    ];
+    if (before.length < 2) {
+      return rep.start;
+    }
+    final top = before.map((sample) => sample.positionMeters).reduce(math.max);
+    final level = top - _band(rep.travelMeters);
+    var onset = rep.start;
+    for (final sample in before) {
+      if (sample.positionMeters >= level) {
+        onset = sample.timestamp;
+      }
+    }
+    return onset;
+  }
+
+  /// The first moment after [rep]'s turnaround that the bar was back at the top.
+  static Duration _lockoutReached(List<MotionSample> series, _ScannedRep rep) {
+    final after = <MotionSample>[
+      for (final sample in series)
+        if (sample.timestamp >= rep.bottom && sample.timestamp <= rep.end)
+          sample,
+    ];
+    if (after.length < 2) {
+      return rep.end;
+    }
+    final top = after.map((sample) => sample.positionMeters).reduce(math.max);
+    final level = top - _band(rep.travelMeters);
+    for (final sample in after) {
+      if (sample.positionMeters >= level) {
+        return sample.timestamp;
+      }
+    }
+    return rep.end;
+  }
+
   /// Suggests a window from a single known rep range.
   ///
   /// Used when the athlete analyses a clip whose reps were already detected and
@@ -241,4 +434,21 @@ abstract final class AutoTrimPolicy {
   /// Whether the kept region is long enough to remain reviewable.
   static bool isReviewable(SetWindow window) =>
       window.duration >= TrimmingLimits.minimumTrimDuration;
+}
+
+/// One rep of the quick pass, with the times the set edges are read from.
+class _ScannedRep {
+  const _ScannedRep({
+    required this.start,
+    required this.arrival,
+    required this.bottom,
+    required this.end,
+    required this.travelMeters,
+  });
+
+  final Duration start;
+  final Duration arrival;
+  final Duration bottom;
+  final Duration end;
+  final double travelMeters;
 }

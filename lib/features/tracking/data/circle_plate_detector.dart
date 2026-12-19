@@ -42,13 +42,24 @@ class CirclePlateDetector implements PlateDetector {
 
   @override
   Future<PlateScan> scan(VideoFrame frame) async {
+    final luma = frame.lumaFilePath;
     final path = frame.filePath;
-    if (path == null || path.isEmpty) {
-      return PlateScan.empty;
-    }
     try {
       // Read before the first await: the caller may already be decoding later frames, and
       // the frame files are deleted as soon as the last one has been handed out.
+      //
+      // The decoder's small grayscale copy is preferred: decoding a JPEG in Dart costs
+      // about half as much again as the search itself.
+      if (luma != null && luma.isNotEmpty) {
+        final bytes = File(luma).readAsBytesSync();
+        final scan = await Isolate.run(() => _scanPgm(bytes));
+        if (scan != null) {
+          return scan;
+        }
+      }
+      if (path == null || path.isEmpty) {
+        return PlateScan.empty;
+      }
       final bytes = File(path).readAsBytesSync();
       // Decoding plus voting is tens of milliseconds per frame; on the UI isolate that
       // would freeze the progress screen for the whole run.
@@ -64,17 +75,86 @@ class CirclePlateDetector implements PlateDetector {
     return decoded == null ? PlateScan.empty : scanImage(decoded);
   }
 
+  static PlateScan? _scanPgm(Uint8List bytes) {
+    final gray = GrayImage.fromPgm(bytes);
+    if (gray == null) {
+      return null;
+    }
+    final scan = scanGray(gray);
+    return PlateScan(
+      candidates: scan.candidates,
+      thumbnail: scan.thumbnail,
+      fingerprint: GrayImage.fingerprintOf(bytes),
+    );
+  }
+
+  @override
+  Future<FrameGlance?> glance(VideoFrame frame) async {
+    final luma = frame.lumaFilePath;
+    if (luma == null || luma.isEmpty) {
+      // Without the decoder's grayscale copy, looking costs a JPEG decode: most of a scan.
+      return null;
+    }
+    try {
+      final bytes = File(luma).readAsBytesSync();
+      final gray = GrayImage.fromPgm(bytes);
+      if (gray == null || gray.width < 16 || gray.height < 16) {
+        return null;
+      }
+      return FrameGlance(
+        fingerprint: GrayImage.fingerprintOf(bytes),
+        thumbnail: _shrunk(gray, PlateGeometry.rimAnalysisShortEdgePx).halved(),
+      );
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   /// Analyses an already-decoded image; separate from [scan] so it can be unit-tested
   /// with synthetic pictures.
   static PlateScan scanImage(img.Image image) {
     if (image.width < 16 || image.height < 16) {
       return PlateScan.empty;
     }
-    final gray = _toGray(image, PlateGeometry.rimAnalysisShortEdgePx);
+    return scanGray(_toGray(image, PlateGeometry.rimAnalysisShortEdgePx));
+  }
+
+  /// Analyses a grayscale frame, shrunk to the analysis size first when it is larger.
+  static PlateScan scanGray(GrayImage source) {
+    if (source.width < 16 || source.height < 16) {
+      return PlateScan.empty;
+    }
+    final gray = _shrunk(source, PlateGeometry.rimAnalysisShortEdgePx);
     return PlateScan(
       candidates: _RimSearch(gray).run(),
       thumbnail: gray.halved(),
     );
+  }
+
+  /// Box-averaged copy with a short edge of at most [shortEdge].
+  static GrayImage _shrunk(GrayImage source, int shortEdge) {
+    final sourceShort = math.min(source.width, source.height);
+    if (sourceShort <= shortEdge) {
+      return source;
+    }
+    final scale = shortEdge / sourceShort;
+    final width = (source.width * scale).round();
+    final height = (source.height * scale).round();
+    final sums = Float64List(width * height);
+    final counts = Int32List(width * height);
+    for (var y = 0; y < source.height; y++) {
+      final int row = math.min(height - 1, (y * scale).floor()) * width;
+      for (var x = 0; x < source.width; x++) {
+        final int index = row + math.min(width - 1, (x * scale).floor());
+        sums[index] += source.data[y * source.width + x];
+        counts[index]++;
+      }
+    }
+    final data = Float32List(width * height);
+    for (var i = 0; i < data.length; i++) {
+      data[i] = counts[i] == 0 ? 0 : sums[i] / counts[i];
+    }
+    return GrayImage(width: width, height: height, data: data);
   }
 
   /// Box-averaged luminance at the analysis size.
