@@ -123,6 +123,16 @@ Future<void> main(List<String> args) async {
             'rom=${rep.metrics.romMeters.toStringAsFixed(2)}m '
             'mcv=${rep.metrics.meanConcentricVelocity.toStringAsFixed(2)}',
           );
+          final depth = rep.depth;
+          final evidence = depth.evidence;
+          stdout.writeln(
+            '     depth ${depth.status.name} '
+            '${(depth.marginMeters * 100).toStringAsFixed(1)}cm'
+            '${evidence == null ? '' : ' decided at ${_s(evidence.at)}s'}'
+            '${evidence?.joint == null ? '' : ' joint ${evidence!.joint!.x.toStringAsFixed(3)},${evidence.joint!.y.toStringAsFixed(3)}'
+                      ' reference ${evidence.reference!.x.toStringAsFixed(3)},${evidence.reference!.y.toStringAsFixed(3)}'}'
+            '${depth.note == null ? '' : ' (${depth.note})'}',
+          );
         }
         if (Platform.environment['DUMP'] == '1') {
           for (final m in result.motionSeries) {
