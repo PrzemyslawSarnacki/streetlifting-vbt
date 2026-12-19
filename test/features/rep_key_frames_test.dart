@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:lift_judge/core/theme/app_theme.dart';
 import 'package:lift_judge/domain/entities/exercise.dart';
+import 'package:lift_judge/domain/entities/rep.dart';
 import 'package:lift_judge/features/tracking/application/tracking_providers.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/rep_key_frames.dart';
 import 'package:lift_judge/features/tracking/presentation/analysis/rep_key_frames_row.dart';
@@ -72,6 +73,66 @@ void main() {
       );
 
       expect(keyFrameOffset(rep, RepKeyFrame.bottom), ms(2000));
+    });
+  });
+
+  group('the frame the depth was decided on', () {
+    Rep judged(DepthRule rule, Duration at) =>
+        buildRep(
+          rule: rule,
+          startOffset: ms(2000),
+          endOffset: ms(5000),
+          metrics: buildMetrics(eccentricDuration: ms(1500)),
+        ).copyWith(
+          depth: DepthJudgement(
+            status: DepthStatus.passed,
+            rule: rule,
+            evidence: DepthEvidence(
+              at: at,
+              joint: const JointMark(0.4, 0.52),
+              reference: const JointMark(0.45, 0.50),
+            ),
+          ),
+        );
+
+    test('is the bottom still of a dip, with the shoulder and elbow', () {
+      final rep = judged(DepthRule.upperArmBelowElbow, ms(3300));
+
+      expect(keyFrameOffset(rep, RepKeyFrame.bottom), ms(3300));
+      final joints = comparedJoints(rep, RepKeyFrame.bottom)!;
+      expect(joints.jointLabel, 'Shoulder');
+      expect(joints.referenceLabel, 'Elbow');
+      expect(joints.joint, const JointMark(0.4, 0.52));
+    });
+
+    test('marks the hip and the knee on a squat', () {
+      final rep = judged(DepthRule.hipCreaseBelowKnee, ms(3300));
+
+      final joints = comparedJoints(rep, RepKeyFrame.bottom)!;
+      expect((joints.jointLabel, joints.referenceLabel), ('Hip', 'Knee'));
+    });
+
+    test('is the top still of a lift judged at lockout', () {
+      final rep = judged(DepthRule.fullLockout, ms(4900));
+
+      expect(keyFrameOffset(rep, RepKeyFrame.top), ms(4900));
+      expect(keyFrameOffset(rep, RepKeyFrame.bottom), ms(3500));
+      expect(comparedJoints(rep, RepKeyFrame.top), isNull);
+    });
+
+    test('is ignored when it lies outside the rep', () {
+      final rep = judged(DepthRule.upperArmBelowElbow, ms(9000));
+
+      expect(keyFrameOffset(rep, RepKeyFrame.bottom), ms(3500));
+      expect(comparedJoints(rep, RepKeyFrame.bottom), isNull);
+    });
+
+    test('survives storage and moves with a trim', () {
+      final depth = judged(DepthRule.upperArmBelowElbow, ms(3300)).depth;
+
+      expect(DepthJudgement.fromJson(depth.toJson()), depth);
+      expect(depth.withEvidenceShiftedBy(ms(1000)).evidence!.at, ms(2300));
+      expect(depth.withEvidenceShiftedBy(ms(5000)).evidence!.at, Duration.zero);
     });
   });
 

@@ -98,14 +98,17 @@ class RepJudge {
       // shrinks towards zero. Such a frame can hide depth but cannot invent it, so it may
       // prove a pass and nothing else. The shoulder is also rebuilt from the elbow and
       // the hip, which keep their place, and from the bones' lengths, which do not change.
-      final witnesses = <DepthJudgement>[
-        if (skeleton == _Skeleton.foreshortened) judgeOf(pose),
-        if (_rebuilt(pose) case final rebuilt?) _discounted(judgeOf(rebuilt)),
-      ].where(
-        (judgement) =>
-            judgement.confidence > 0 &&
-            depthJudge.statusFor(judgement.marginMeters) == DepthStatus.passed,
-      );
+      final witnesses =
+          <DepthJudgement>[
+            if (skeleton == _Skeleton.foreshortened) judgeOf(pose),
+            if (_rebuilt(pose) case final rebuilt?)
+              _discounted(judgeOf(rebuilt)),
+          ].where(
+            (judgement) =>
+                judgement.confidence > 0 &&
+                depthJudge.statusFor(judgement.marginMeters) ==
+                    DepthStatus.passed,
+          );
       if (witnesses.isNotEmpty) {
         judgements.add((
           frame,
@@ -114,7 +117,8 @@ class RepJudge {
       }
     }
 
-    final lostNote = hidden > judgements.length || movement == MovementPattern.squat
+    final lostNote =
+        hidden > judgements.length || movement == MovementPattern.squat
         ? 'The plate or rack hid the joints at the bottom. Film from further back, '
               'at hip height, slightly behind the plate.'
         : 'The joints could not be followed at the bottom of this rep.';
@@ -131,14 +135,16 @@ class RepJudge {
     var previous = -2;
     var jumps = 0;
     for (final (frame, judgement) in judgements) {
-      final jumped = checksJumps &&
+      final jumped =
+          checksJumps &&
           frame == previous + 1 &&
           (judgement.marginMeters - stretches.last.last.marginMeters).abs() >
               DepthTolerances.maximumMarginStepMeters;
       if (jumped) {
         jumps++;
         final island = stretches.last;
-        if (jumpedInto.last && island.length < DepthTolerances.guessedIslandFrames) {
+        if (jumpedInto.last &&
+            island.length < DepthTolerances.guessedIslandFrames) {
           stretches.removeLast();
           jumpedInto.removeLast();
         }
@@ -160,11 +166,32 @@ class RepJudge {
       );
     }
 
-    // Deepest position that held for a few frames; one stray frame cannot set it.
-    final margin = <double>[
-      for (final stretch in stretches)
-        ..._median5(<double>[for (final j in stretch) j.marginMeters]),
-    ].reduce(math.max);
+    // Deepest position that held for a few frames; one stray frame cannot set it. The
+    // frame it came from is the one in that median's window whose own margin it is:
+    // that is the picture the athlete is shown as the call.
+    var margin = double.negativeInfinity;
+    DepthJudgement? decidingFrame;
+    for (final stretch in stretches) {
+      final medians = _median5(<double>[
+        for (final j in stretch) j.marginMeters,
+      ]);
+      for (var i = 0; i < medians.length; i++) {
+        if (medians[i] <= margin) {
+          continue;
+        }
+        margin = medians[i];
+        for (
+          var k = math.max(0, i - 2);
+          k < math.min(stretch.length, i + 3);
+          k++
+        ) {
+          if (stretch[k].marginMeters == margin) {
+            decidingFrame = stretch[k];
+            break;
+          }
+        }
+      }
+    }
     final status = depthJudge.statusFor(margin);
 
     // Like a pass, a stretch the model held steady can be believed; a fail cannot be,
@@ -204,6 +231,7 @@ class RepJudge {
       note: status == DepthStatus.inconclusive
           ? 'Too close to call from this video.'
           : null,
+      evidence: decidingFrame?.evidence,
     );
   }
 
@@ -329,9 +357,7 @@ class RepJudge {
     if (first == null || last == null) {
       return const <int>[];
     }
-    return <int>[
-      for (var i = first; i <= last && i < poses.length; i++) i,
-    ];
+    return <int>[for (var i = first; i <= last && i < poses.length; i++) i];
   }
 
   static List<(String, String)> _limbsFor(DepthRule rule) => switch (rule) {
@@ -394,7 +420,8 @@ class RepJudge {
   _Skeleton _skeleton(PoseFrame pose) {
     final rule = depthJudge.rule;
     final mayForeshorten =
-        rule == DepthRule.hipCreaseBelowKnee || rule == DepthRule.upperArmBelowElbow;
+        rule == DepthRule.hipCreaseBelowKnee ||
+        rule == DepthRule.upperArmBelowElbow;
     var measured = 0;
     var foreshortened = false;
     var collapsed = false;
@@ -478,7 +505,9 @@ class RepJudge {
       final ox = geometry.horizontal(o.x), oy = geometry.vertical(o.y);
       final dx = ax - px, dy = ay - py;
       final apart = math.sqrt(dx * dx + dy * dy);
-      if (apart <= 0 || apart >= bone + torso || apart <= (bone - torso).abs()) {
+      if (apart <= 0 ||
+          apart >= bone + torso ||
+          apart <= (bone - torso).abs()) {
         continue;
       }
       final along = (bone * bone - torso * torso + apart * apart) / (2 * apart);

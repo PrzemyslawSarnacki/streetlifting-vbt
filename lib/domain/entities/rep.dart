@@ -14,6 +14,7 @@ class DepthJudgement {
     this.marginMeters = 0,
     this.confidence = 0,
     this.note,
+    this.evidence,
   });
 
   /// Used when tracking could not observe enough joints to decide.
@@ -31,6 +32,9 @@ class DepthJudgement {
       marginMeters: asDouble(json['marginMeters']),
       confidence: asDouble(json['confidence']),
       note: json['note'] as String?,
+      evidence: json['evidence'] == null
+          ? null
+          : DepthEvidence.fromJson(asJsonMap(json['evidence'])),
     );
   }
 
@@ -46,6 +50,10 @@ class DepthJudgement {
 
   /// Why the rep could not be judged, or that it was close. Shown to the athlete.
   final String? note;
+
+  /// The frame the verdict was decided on and the joints compared in it. `null` when
+  /// no frame decided it, and for reps judged before this was recorded.
+  final DepthEvidence? evidence;
 
   bool get isPassed => status == DepthStatus.passed;
 
@@ -63,6 +71,7 @@ class DepthJudgement {
     double? marginMeters,
     double? confidence,
     String? note,
+    DepthEvidence? evidence,
   }) {
     return DepthJudgement(
       status: status ?? this.status,
@@ -70,6 +79,20 @@ class DepthJudgement {
       marginMeters: marginMeters ?? this.marginMeters,
       confidence: confidence ?? this.confidence,
       note: note ?? this.note,
+      evidence: evidence ?? this.evidence,
+    );
+  }
+
+  /// This judgement with its evidence moved [delta] earlier, as a trim moves rep
+  /// offsets.
+  DepthJudgement withEvidenceShiftedBy(Duration delta) {
+    final current = evidence;
+    if (current == null) {
+      return this;
+    }
+    final at = current.at - delta;
+    return copyWith(
+      evidence: current.copyWithAt(at.isNegative ? Duration.zero : at),
     );
   }
 
@@ -79,6 +102,7 @@ class DepthJudgement {
     'marginMeters': marginMeters,
     'confidence': confidence,
     if (note != null) 'note': note,
+    if (evidence != null) 'evidence': evidence!.toJson(),
   };
 
   @override
@@ -89,11 +113,85 @@ class DepthJudgement {
             other.rule == rule &&
             other.marginMeters == marginMeters &&
             other.confidence == confidence &&
-            other.note == note;
+            other.note == note &&
+            other.evidence == evidence;
   }
 
   @override
-  int get hashCode => Object.hash(status, rule, marginMeters, confidence, note);
+  int get hashCode =>
+      Object.hash(status, rule, marginMeters, confidence, note, evidence);
+}
+
+/// What a depth verdict was decided on: one frame, and the two joints compared in it.
+///
+/// Lets the athlete see the call rather than take it on trust: the frame is shown with
+/// a line through each joint, and whoever looks at it can judge the depth themselves.
+class DepthEvidence {
+  const DepthEvidence({required this.at, this.joint, this.reference});
+
+  factory DepthEvidence.fromJson(Map<String, dynamic> json) => DepthEvidence(
+    at: microsToDuration(json['atUs']),
+    joint: JointMark.fromJsonOrNull(json['joint']),
+    reference: JointMark.fromJsonOrNull(json['reference']),
+  );
+
+  /// When the frame was taken, relative to the start of the (trimmed) video like the
+  /// rep's own offsets.
+  final Duration at;
+
+  /// The joint that has to come down: the shoulder in a dip, the hip in a squat.
+  /// `null` for rules that are not a comparison of two heights.
+  final JointMark? joint;
+
+  /// The joint it is compared with: the elbow in a dip, the knee in a squat.
+  final JointMark? reference;
+
+  DepthEvidence copyWithAt(Duration at) =>
+      DepthEvidence(at: at, joint: joint, reference: reference);
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'atUs': durationToMicros(at),
+    if (joint != null) 'joint': joint!.toJson(),
+    if (reference != null) 'reference': reference!.toJson(),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DepthEvidence &&
+          other.at == at &&
+          other.joint == joint &&
+          other.reference == reference;
+
+  @override
+  int get hashCode => Object.hash(at, joint, reference);
+}
+
+/// A joint's position in a frame, normalised so `(0, 0)` is the top-left of the upright
+/// picture and `(1, 1)` its bottom-right.
+class JointMark {
+  const JointMark(this.x, this.y);
+
+  static JointMark? fromJsonOrNull(Object? raw) {
+    if (raw == null) {
+      return null;
+    }
+    final json = asJsonMap(raw);
+    return JointMark(asDouble(json['x']), asDouble(json['y']));
+  }
+
+  final double x;
+  final double y;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{'x': x, 'y': y};
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JointMark && other.x == x && other.y == y;
+
+  @override
+  int get hashCode => Object.hash(x, y);
 }
 
 /// A technical rule judged in addition to depth.
@@ -115,7 +213,11 @@ class LiftCheck {
   const LiftCheck({required this.kind, required this.status, this.detail});
 
   factory LiftCheck.fromJson(Map<String, dynamic> json) => LiftCheck(
-    kind: enumByNameOr(LiftCheckKind.values, json['kind'], LiftCheckKind.lockout),
+    kind: enumByNameOr(
+      LiftCheckKind.values,
+      json['kind'],
+      LiftCheckKind.lockout,
+    ),
     status: enumByNameOr(
       DepthStatus.values,
       json['status'],

@@ -35,17 +35,69 @@ List<RepKeyFrame> keyFramesFor(MovementPattern movement) => switch (movement) {
 /// When [rep] reached [frame], relative to the start of the (trimmed) video, like the
 /// rep's own offsets.
 ///
-/// The bottom is where the descent ended: the first moment at the bottom, before any
-/// pause. That is the end of the eccentric phase, and on a paused rep every moment of
-/// the pause is as deep. A rep with no descent (the first pull of a deadlift, a pull-up
-/// from a dead hang) starts at the bottom.
-Duration keyFrameOffset(Rep rep, RepKeyFrame frame) => switch (frame) {
-  RepKeyFrame.bottom => _within(
-    rep,
-    rep.startOffset + rep.metrics.eccentricDuration,
-  ),
-  RepKeyFrame.top => rep.endOffset,
-};
+/// When the depth rule was decided on a frame of that moment, that frame is the one
+/// shown: it is the call, and the joints it compared can be drawn on it. Otherwise the
+/// bottom is where the descent ended, before any pause (the end of the eccentric phase),
+/// and the top is lockout. A rep with no descent (the first pull of a deadlift, a
+/// pull-up from a dead hang) starts at the bottom.
+Duration keyFrameOffset(Rep rep, RepKeyFrame frame) {
+  if (_decidedAt(rep, frame) case final at?) {
+    return at;
+  }
+  return switch (frame) {
+    RepKeyFrame.bottom => _within(
+      rep,
+      rep.startOffset + rep.metrics.eccentricDuration,
+    ),
+    RepKeyFrame.top => rep.endOffset,
+  };
+}
+
+/// The two joints the depth rule compared, when [frame] of [rep] is the frame it was
+/// decided on and the rule is a comparison of two heights.
+({
+  JointMark joint,
+  JointMark reference,
+  String jointLabel,
+  String referenceLabel,
+})?
+comparedJoints(Rep rep, RepKeyFrame frame) {
+  if (_decidedAt(rep, frame) == null) {
+    return null;
+  }
+  final evidence = rep.depth.evidence!;
+  final joint = evidence.joint;
+  final reference = evidence.reference;
+  if (joint == null || reference == null) {
+    return null;
+  }
+  final (jointLabel, referenceLabel) = switch (rep.depth.rule) {
+    DepthRule.upperArmBelowElbow => ('Shoulder', 'Elbow'),
+    DepthRule.hipCreaseBelowKnee => ('Hip', 'Knee'),
+    _ => ('', ''),
+  };
+  if (jointLabel.isEmpty) {
+    return null;
+  }
+  return (
+    joint: joint,
+    reference: reference,
+    jointLabel: jointLabel,
+    referenceLabel: referenceLabel,
+  );
+}
+
+/// When the depth rule was decided, if that was at [frame] of the rep.
+Duration? _decidedAt(Rep rep, RepKeyFrame frame) {
+  final evidence = rep.depth.evidence;
+  if (evidence == null ||
+      evidence.at < rep.startOffset ||
+      evidence.at > rep.endOffset) {
+    return null;
+  }
+  final atLockout = rep.depth.rule == DepthRule.fullLockout;
+  return (frame == RepKeyFrame.top) == atLockout ? evidence.at : null;
+}
 
 /// Keeps a time from a stored rep inside the rep, should its durations disagree.
 Duration _within(Rep rep, Duration at) {

@@ -120,6 +120,7 @@ class HipCreaseDepthJudge implements DepthJudge {
       rule: rule,
       marginMeters: marginMeters,
       confidence: confidence,
+      evidence: _evidence(bottomPose, joint: hip, reference: knee),
     );
   }
 
@@ -189,6 +190,7 @@ class UpperArmDepthJudge implements DepthJudge {
       rule: rule,
       marginMeters: marginMeters,
       confidence: confidence,
+      evidence: _evidence(bottomPose, joint: shoulder, reference: elbow),
     );
   }
 
@@ -237,6 +239,7 @@ class LockoutDepthJudge implements DepthJudge {
       // UI has a single, consistent "how far off" number.
       marginMeters: (extension - minimumExtensionDegrees) / 100,
       confidence: angle.confidence,
+      evidence: DepthEvidence(at: bottomPose.timestamp),
     );
   }
 
@@ -313,6 +316,20 @@ class InconclusiveDepthJudge implements DepthJudge {
   DepthStatus statusFor(double marginMeters) => DepthStatus.inconclusive;
 }
 
+/// The frame and the two joints a height comparison was made on.
+///
+/// The time is the frame's own time in the clip; the pipeline makes it relative to the
+/// trim, like the rep offsets.
+DepthEvidence _evidence(
+  PoseFrame pose, {
+  required Joint joint,
+  required Joint reference,
+}) => DepthEvidence(
+  at: pose.timestamp,
+  joint: JointMark(joint.x, joint.y),
+  reference: JointMark(reference.x, reference.y),
+);
+
 /// Averages a bilateral landmark pair, tolerating one missing side.
 ///
 /// The same rule as the landmark tracker: averaging halves single-side projection
@@ -324,13 +341,16 @@ Joint? _pair(PoseFrame pose, String leftName, String rightName) {
 
   // Nullable locals so the compiler can promote them (see the tracker's version of
   // this helper for the same reasoning).
-  final left = rawLeft != null && rawLeft.confidence >= LandmarkTracking.minimumLikelihood
+  final left =
+      rawLeft != null &&
+          rawLeft.confidence >= LandmarkTracking.minimumLikelihood
       ? rawLeft
       : null;
   final right =
-      rawRight != null && rawRight.confidence >= LandmarkTracking.minimumLikelihood
-          ? rawRight
-          : null;
+      rawRight != null &&
+          rawRight.confidence >= LandmarkTracking.minimumLikelihood
+      ? rawRight
+      : null;
 
   if (left == null && right == null) {
     return null;

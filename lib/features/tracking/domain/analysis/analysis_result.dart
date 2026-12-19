@@ -154,15 +154,14 @@ class AnalysisResult {
       );
     }
 
-    final durations = <int>[
-      for (final rep in reps) rep.duration.inMilliseconds,
-    ]..sort();
+    final durations = <int>[for (final rep in reps) rep.duration.inMilliseconds]
+      ..sort();
     final medianMs = durations.length.isOdd
         ? durations[durations.length ~/ 2]
         : ((durations[durations.length ~/ 2 - 1] +
-                    durations[durations.length ~/ 2]) /
-                2)
-            .round();
+                      durations[durations.length ~/ 2]) /
+                  2)
+              .round();
     if (medianMs > 0) {
       Rep? steadiest;
       var bestDifference = 1 << 30;
@@ -228,8 +227,9 @@ class AnalysisResult {
       );
     }
 
-    final failed =
-        reps.where((rep) => rep.depth.status == DepthStatus.failed).length;
+    final failed = reps
+        .where((rep) => rep.depth.status == DepthStatus.failed)
+        .length;
     if (failed > 0) {
       notes.add('$failed rep(s) did not reach the depth rule.');
     }
@@ -237,8 +237,7 @@ class AnalysisResult {
       final broken = <int>[
         for (final rep in reps)
           if (rep.checks.any(
-            (check) =>
-                check.kind == kind && check.status == DepthStatus.failed,
+            (check) => check.kind == kind && check.status == DepthStatus.failed,
           ))
             rep.index,
       ];
@@ -343,6 +342,7 @@ class AnalysisResult {
           rep.copyWith(
             startOffset: shift(rep.startOffset),
             endOffset: shift(rep.endOffset),
+            depth: rep.depth.withEvidenceShiftedBy(delta),
           ),
       ],
       // The skeleton and the motion chart are anchored to the same timeline as
@@ -381,9 +381,9 @@ class AnalysisResult {
   }) {
     // The new reference carries its own radius and confidence; the old calibration is
     // intentionally left alone so the rescale sees the factor between the two plates.
-    return copyWith(plateReference: candidate).rescaleToPlateDiameter(
-      diameterMeters,
-    );
+    return copyWith(
+      plateReference: candidate,
+    ).rescaleToPlateDiameter(diameterMeters);
   }
 
   AnalysisResult rescaleToPlateDiameter(double diameterMeters) {

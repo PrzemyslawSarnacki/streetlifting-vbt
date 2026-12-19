@@ -71,6 +71,7 @@ class _KeyFrameTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final offset = keyFrameOffset(rep, frame);
+    final joints = comparedJoints(rep, frame);
     final still = ref.watch(
       clipStillProvider((
         relativePath: clip.relativePath,
@@ -96,6 +97,8 @@ class _KeyFrameTile extends ConsumerWidget {
                   builder: (_) => _KeyFrameViewer(
                     title: 'Rep ${rep.index + 1} · $label',
                     bytes: bytes,
+                    aspectRatio: aspectRatio,
+                    joints: joints,
                     onShowInVideo: onSeekRequested == null
                         ? null
                         : () => onSeekRequested!(offset),
@@ -114,12 +117,10 @@ class _KeyFrameTile extends ConsumerWidget {
                 color: AppColors.background,
                 alignment: Alignment.center,
                 child: switch (still) {
-                  AsyncData(value: final Uint8List data) => Image.memory(
-                    data,
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                    width: double.infinity,
-                    height: double.infinity,
+                  AsyncData(value: final Uint8List data) => _StillWithJoints(
+                    bytes: data,
+                    joints: joints,
+                    showLabels: false,
                   ),
                   AsyncLoading() => const SizedBox.square(
                     dimension: 16,
@@ -153,11 +154,15 @@ class _KeyFrameViewer extends StatelessWidget {
   const _KeyFrameViewer({
     required this.title,
     required this.bytes,
+    required this.aspectRatio,
+    required this.joints,
     required this.onShowInVideo,
   });
 
   final String title;
   final Uint8List bytes;
+  final double aspectRatio;
+  final CompareJoints? joints;
   final VoidCallback? onShowInVideo;
 
   @override
@@ -172,7 +177,16 @@ class _KeyFrameViewer extends StatelessWidget {
             Expanded(
               child: InteractiveViewer(
                 maxScale: 6,
-                child: Center(child: Image.memory(bytes, fit: BoxFit.contain)),
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: aspectRatio,
+                    child: _StillWithJoints(
+                      bytes: bytes,
+                      joints: joints,
+                      showLabels: true,
+                    ),
+                  ),
+                ),
               ),
             ),
             if (showInVideo != null)
@@ -195,4 +209,110 @@ class _KeyFrameViewer extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The joints a depth rule compared, as [comparedJoints] gives them.
+typedef CompareJoints = ({
+  JointMark joint,
+  JointMark reference,
+  String jointLabel,
+  String referenceLabel,
+});
+
+/// A still with a line through each compared joint, filling its box.
+///
+/// The box has the clip's aspect ratio, so joint positions (fractions of the upright
+/// frame) land on the picture.
+class _StillWithJoints extends StatelessWidget {
+  const _StillWithJoints({
+    required this.bytes,
+    required this.joints,
+    required this.showLabels,
+  });
+
+  final Uint8List bytes;
+  final CompareJoints? joints;
+  final bool showLabels;
+
+  @override
+  Widget build(BuildContext context) {
+    final marks = joints;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Image.memory(bytes, fit: BoxFit.fill, gaplessPlayback: true),
+        if (marks != null)
+          CustomPaint(
+            painter: _JointLinesPainter(
+              marks,
+              labelStyle: showLabels
+                  ? Theme.of(context).textTheme.labelSmall
+                  : null,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Paints a level line through each compared joint, so the heights can be compared by
+/// eye: the shoulder against the elbow in a dip, the hip against the knee in a squat.
+class _JointLinesPainter extends CustomPainter {
+  _JointLinesPainter(this.joints, {required this.labelStyle});
+
+  final CompareJoints joints;
+
+  /// Labels are drawn only when there is room for them.
+  final TextStyle? labelStyle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    void line(JointMark mark, Color color, String label, {required bool left}) {
+      final y = mark.y * size.height;
+      final paint = Paint()
+        ..color = color
+        ..strokeWidth = 1.5;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+      canvas.drawCircle(Offset(mark.x * size.width, y), 3.5, paint);
+
+      final style = labelStyle;
+      if (style == null) {
+        return;
+      }
+      final text = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: style.copyWith(
+            color: AppColors.ink,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      const pad = EdgeInsets.symmetric(horizontal: 6, vertical: 2);
+      final box = Rect.fromLTWH(
+        left ? 4 : size.width - text.width - pad.horizontal - 4,
+        y - text.height - pad.vertical - 3,
+        text.width + pad.horizontal,
+        text.height + pad.vertical,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(box, const Radius.circular(4)),
+        Paint()..color = color,
+      );
+      text.paint(canvas, box.topLeft + Offset(pad.left, pad.top));
+    }
+
+    line(joints.joint, AppColors.trace, joints.jointLabel, left: true);
+    line(
+      joints.reference,
+      AppColors.traceAlt,
+      joints.referenceLabel,
+      left: false,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_JointLinesPainter oldDelegate) =>
+      oldDelegate.joints != joints || oldDelegate.labelStyle != labelStyle;
 }

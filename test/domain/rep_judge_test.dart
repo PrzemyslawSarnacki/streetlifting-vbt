@@ -45,7 +45,8 @@ PoseFrame _dip(
       ),
       joint(JointNames.leftElbow, x(0), y(0)),
       joint(JointNames.leftWrist, x(0), y(-_arm)),
-      if (withHip) joint(JointNames.leftHip, x(across), y(shoulderAbove - _torso)),
+      if (withHip)
+        joint(JointNames.leftHip, x(across), y(shoulderAbove - _torso)),
     ],
   );
 }
@@ -103,6 +104,16 @@ void main() {
       expect(_judge(0.08).depth.status, DepthStatus.failed);
     });
 
+    test('records the frame the depth was decided on and its joints', () {
+      // The shoulder is deepest at frame 45, 1.5 s in.
+      final evidence = _judge(-0.04).depth.evidence!;
+
+      expect(evidence.at.inMilliseconds, closeTo(1500, 70));
+      // Below the elbow: further down the picture.
+      expect(evidence.joint!.y, greaterThan(evidence.reference!.y));
+      expect(evidence.reference!.y, closeTo(_elbowHeight, 1e-9));
+    });
+
     test('does not guess when it is within measuring error', () {
       final depth = _judge(0.03).depth;
 
@@ -158,7 +169,11 @@ void main() {
           withHip: true,
         ).depth;
 
-        expect(depth.status, isNot(DepthStatus.passed), reason: '$shoulderAbove');
+        expect(
+          depth.status,
+          isNot(DepthStatus.passed),
+          reason: '$shoulderAbove',
+        );
       }
     });
 

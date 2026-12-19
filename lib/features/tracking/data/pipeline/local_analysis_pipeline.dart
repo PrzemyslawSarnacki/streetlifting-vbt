@@ -108,7 +108,8 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
         ? AnalysisProfile.generic
         : AnalysisProfile.forExercise(request.exercise!);
 
-    final plan = request.plan ??
+    final plan =
+        request.plan ??
         VideoSamplingPlan.forWindow(
           windowStart: clip.trimStart,
           windowEnd: clip.effectiveTrimEnd,
@@ -237,7 +238,11 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
             false,
           ));
         } else {
-          final scanning = _safeScan(frame, usePlates, fingerprint: seen != null);
+          final scanning = _safeScan(
+            frame,
+            usePlates,
+            fingerprint: seen != null,
+          );
           searching++;
           pose = await _safePose(frame);
           pending.add((frame.timestamp, pose, scanning, true));
@@ -360,7 +365,9 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
         if (!identical(other, track))
           PlateReferenceBuilder.fromTrack(other, timestamps: timestamps),
     ].take(PlateGeometry.maximumReferenceCandidates).toList();
-    final plateReference = plateCandidates.isEmpty ? null : plateCandidates.first;
+    final plateReference = plateCandidates.isEmpty
+        ? null
+        : plateCandidates.first;
 
     final calibration =
         (track == null ? null : _plateCalibration(track, setup)) ??
@@ -368,7 +375,8 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
           evidence: evidence,
           geometry: geometry,
           athleteHeightMeters:
-              request.athleteHeightMeters ?? BodyProportions.defaultHeightMeters,
+              request.athleteHeightMeters ??
+              BodyProportions.defaultHeightMeters,
           movement: profile.movement,
         );
 
@@ -500,11 +508,16 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
   }
 
   /// The best track, or the one whose size the athlete confirmed.
-  static PlateTrack? _chooseTrack(List<PlateTrack> tracks, AnalysisSetup setup) {
+  static PlateTrack? _chooseTrack(
+    List<PlateTrack> tracks,
+    AnalysisSetup setup,
+  ) {
     if (tracks.isEmpty) {
       return null;
     }
-    final confirmed = setup.hasConfirmedPlate ? setup.plateRadiusFraction : null;
+    final confirmed = setup.hasConfirmedPlate
+        ? setup.plateRadiusFraction
+        : null;
     if (confirmed == null) {
       return tracks.first;
     }
@@ -596,9 +609,7 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     // missed plate plus an athlete whose height was not set meant no scale, and no scale
     // meant no result. An approximate result the athlete can correct is strictly more
     // useful than an error screen, provided the approximation is labelled.
-    return ScaleCalibration.assumed(
-      metersPerShortEdge: _assumedScale(height),
-    );
+    return ScaleCalibration.assumed(metersPerShortEdge: _assumedScale(height));
   }
 
   /// A plausible frame span for an uncalibrated clip.
@@ -689,12 +700,7 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
 
       // True length rather than the vertical part of it, so a leaning or lying torso
       // measures the same as an upright one.
-      final span = geometry.distance(
-        shoulders.x,
-        shoulders.y,
-        hips.x,
-        hips.y,
-      );
+      final span = geometry.distance(shoulders.x, shoulders.y, hips.x, hips.y);
       if (span <= 0) {
         continue;
       }
@@ -795,10 +801,7 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     }
     final motionSeries = primaryRun == null
         ? const <MotionSample>[]
-        : MotionSeriesBuilder.build(
-            run: primaryRun,
-            trimStart: clip.trimStart,
-          );
+        : MotionSeriesBuilder.build(run: primaryRun, trimStart: clip.trimStart);
 
     final (fromPlate, discardedByPlate) = signal == null
         ? (const <_RepDraft>[], 0)
@@ -864,19 +867,16 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
 
     // Score only after every rep is known: tempo consistency is relative to the
     // set's median, so it cannot be computed one rep at a time.
-    final qualities = RepScorer.score(
-      <RepScoreInput>[
-        for (final draft in drafts)
-          RepScoreInput(
-            romMeters: draft.metrics.romMeters,
-            concentricDuration: draft.metrics.concentricDuration,
-            eccentricDuration: draft.metrics.eccentricDuration,
-            trackingConfidence: draft.trackingConfidence,
-            angles: draft.angles,
-          ),
-      ],
-      targetRomMeters: targetRomMeters,
-    );
+    final qualities = RepScorer.score(<RepScoreInput>[
+      for (final draft in drafts)
+        RepScoreInput(
+          romMeters: draft.metrics.romMeters,
+          concentricDuration: draft.metrics.concentricDuration,
+          eccentricDuration: draft.metrics.eccentricDuration,
+          trackingConfidence: draft.trackingConfidence,
+          angles: draft.angles,
+        ),
+    ], targetRomMeters: targetRomMeters);
 
     final reps = <Rep>[
       for (var index = 0; index < drafts.length; index++)
@@ -1017,7 +1017,10 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
         drafts.add(
           _RepDraft(
             metrics: repAnalysis.metrics,
-            depth: judge.depth(run, segment),
+            // Like the rep's offsets, the deciding frame is relative to the trim.
+            depth: judge
+                .depth(run, segment)
+                .withEvidenceShiftedBy(clip.trimStart),
             isPartial: segment.isPartial,
             checks: judge.checks(run, segment),
             startOffset: _offset(clip, segment.startTimestamp),
@@ -1072,7 +1075,10 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       a.startOffset.inMicroseconds,
       b.startOffset.inMicroseconds,
     );
-    final end = math.min(a.endOffset.inMicroseconds, b.endOffset.inMicroseconds);
+    final end = math.min(
+      a.endOffset.inMicroseconds,
+      b.endOffset.inMicroseconds,
+    );
     final shorter = math.min(
       (a.endOffset - a.startOffset).inMicroseconds,
       (b.endOffset - b.startOffset).inMicroseconds,
@@ -1124,9 +1130,11 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
   static double _meanConfidence(SignalRun run, int fromIndex, int toIndex) {
     var total = 0.0;
     var count = 0;
-    for (var index = fromIndex;
-        index <= toIndex && index < run.samples.length;
-        index++) {
+    for (
+      var index = fromIndex;
+      index <= toIndex && index < run.samples.length;
+      index++
+    ) {
       total += run.samples[index].confidence;
       count++;
     }
@@ -1153,9 +1161,11 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     var torsoTotal = 0.0;
     var torsoCount = 0;
 
-    for (var index = segment.startIndex;
-        index <= segment.endIndex && index < run.samples.length;
-        index++) {
+    for (
+      var index = segment.startIndex;
+      index <= segment.endIndex && index < run.samples.length;
+      index++
+    ) {
       final pose = posesByFrame[run.samples[index].frameIndex];
       if (pose == null) {
         continue;
@@ -1287,13 +1297,15 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     final rawRight = pose.jointNamed(rightName);
 
     final left =
-        rawLeft != null && rawLeft.confidence >= LandmarkTracking.minimumLikelihood
-            ? rawLeft
-            : null;
+        rawLeft != null &&
+            rawLeft.confidence >= LandmarkTracking.minimumLikelihood
+        ? rawLeft
+        : null;
     final right =
-        rawRight != null && rawRight.confidence >= LandmarkTracking.minimumLikelihood
-            ? rawRight
-            : null;
+        rawRight != null &&
+            rawRight.confidence >= LandmarkTracking.minimumLikelihood
+        ? rawRight
+        : null;
 
     if (left == null && right == null) {
       return null;
