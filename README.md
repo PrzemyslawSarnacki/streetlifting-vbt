@@ -269,6 +269,15 @@ dart run tool/evaluate_examples.dart /tmp/ev/frames /tmp/ev/pose full
 
 MediaPipe stands in for ML Kit here, so joint positions differ slightly from the phone.
 
+`tool/set_finder_replay.dart` replays **Find set** on one untrimmed recording the same way
+(every 4th frame, as the phone scans), and prints the reps and the window it would keep.
+Pass `none` as the exercise to see what an untagged clip gets; `DUMP=1` also prints the
+tracked height over time:
+
+```sh
+dart run tool/set_finder_replay.dart /tmp/ev/frames/<clip> /tmp/ev/pose/<clip>.full.json barbell-deadlift
+```
+
 ### Screenshots for design review
 
 `tool/screens/screens_test.dart` renders the main screens with real fonts and seeded data to PNG files:
