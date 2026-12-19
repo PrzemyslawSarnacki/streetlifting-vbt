@@ -159,6 +159,11 @@ void main() {
 
       expect(depth.status, DepthStatus.passed);
       expect(depth.marginMeters, greaterThan(0.03));
+      // Decided on a rebuilt shoulder, and that frame is still recorded: without it the
+      // still of the bottom has no lines.
+      final evidence = depth.evidence!;
+      expect(evidence.at.inMilliseconds, closeTo(1500, 200));
+      expect(evidence.joint!.y, greaterThan(evidence.reference!.y));
     });
 
     test('a rebuilt shoulder does not pass a shallow dip', () {
@@ -186,6 +191,8 @@ void main() {
 
       expect(depth.status, DepthStatus.inconclusive);
       expect(depth.note, contains('unstable'));
+      // Unclear, but the closest frame can still be looked at.
+      expect(depth.evidence, isNotNull);
     });
 
     test('drops frames where the shoulder leapt away and back', () {

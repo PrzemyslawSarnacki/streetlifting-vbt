@@ -103,6 +103,21 @@ void main() {
       expect(joints.jointLabel, 'Shoulder');
       expect(joints.referenceLabel, 'Elbow');
       expect(joints.joint, const JointMark(0.4, 0.52));
+      expect(joints.status, DepthStatus.passed);
+    });
+
+    test('says how far the shoulder was from the elbow', () {
+      String said(double marginMeters) {
+        final rep = judged(DepthRule.upperArmBelowElbow, ms(3300));
+        return comparedJoints(
+          rep.copyWith(depth: rep.depth.copyWith(marginMeters: marginMeters)),
+          RepKeyFrame.bottom,
+        )!.measurement;
+      }
+
+      expect(said(0.021), 'Shoulder 2 cm below elbow');
+      expect(said(-0.034), 'Shoulder 3 cm above elbow');
+      expect(said(0.003), 'Shoulder level with elbow');
     });
 
     test('marks the hip and the knee on a squat', () {

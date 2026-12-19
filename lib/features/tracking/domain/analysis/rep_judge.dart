@@ -193,6 +193,8 @@ class RepJudge {
       }
     }
     final status = depthJudge.statusFor(margin);
+    // An unclear call still shows the frame it got closest on, so the athlete can look.
+    final evidence = decidingFrame?.evidence;
 
     // Like a pass, a stretch the model held steady can be believed; a fail cannot be,
     // when the same skeleton jumped elsewhere at the bottom: the steady part may be the
@@ -201,7 +203,7 @@ class RepJudge {
       return DepthJudgement.unknown(
         rule,
         note: 'Body tracking was unstable at the bottom of this rep.',
-      );
+      ).copyWith(evidence: evidence);
     }
 
     if (status != DepthStatus.passed &&
@@ -210,7 +212,7 @@ class RepJudge {
       return DepthJudgement.unknown(
         rule,
         note: 'The bottom of this rep was not filmed.',
-      );
+      ).copyWith(evidence: evidence);
     }
 
     // Passing needs only to be seen once: going deeper afterwards cannot undo it. Failing
@@ -218,7 +220,10 @@ class RepJudge {
     if (status != DepthStatus.passed &&
         judgements.length <
             window.length * DepthTolerances.minimumBelievableShare) {
-      return DepthJudgement.unknown(rule, note: lostNote);
+      return DepthJudgement.unknown(
+        rule,
+        note: lostNote,
+      ).copyWith(evidence: evidence);
     }
 
     final confidences = <double>[for (final (_, j) in judgements) j.confidence]
@@ -231,7 +236,7 @@ class RepJudge {
       note: status == DepthStatus.inconclusive
           ? 'Too close to call from this video.'
           : null,
-      evidence: decidingFrame?.evidence,
+      evidence: evidence,
     );
   }
 
@@ -464,6 +469,9 @@ class RepJudge {
     rule: judgement.rule,
     marginMeters: judgement.marginMeters - DepthTolerances.rebuiltJointMeters,
     confidence: judgement.confidence,
+    // The frame and the joints it was judged on: at the bottom of a deep dip this is
+    // often the deciding frame, and without it the still has nothing to draw.
+    evidence: judgement.evidence,
   );
 
   /// The outer joint of the judged bone, put back where the bones say it must be.

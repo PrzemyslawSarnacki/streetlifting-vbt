@@ -11,6 +11,7 @@ import '../../../../domain/entities/rep.dart';
 import '../../../../domain/entities/video_clip.dart';
 import '../../application/tracking_providers.dart';
 import '../../domain/analysis/rep_key_frames.dart';
+import 'rep_verdict_strip.dart';
 
 /// Stills of the moments a referee looks at in one rep: the bottom, and for lifts
 /// judged at the top, the top.
@@ -217,6 +218,8 @@ typedef CompareJoints = ({
   JointMark reference,
   String jointLabel,
   String referenceLabel,
+  DepthStatus status,
+  String measurement,
 });
 
 /// A still with a line through each compared joint, filling its box.
@@ -241,7 +244,7 @@ class _StillWithJoints extends StatelessWidget {
       fit: StackFit.expand,
       children: <Widget>[
         Image.memory(bytes, fit: BoxFit.fill, gaplessPlayback: true),
-        if (marks != null)
+        if (marks != null) ...<Widget>[
           CustomPaint(
             painter: _JointLinesPainter(
               marks,
@@ -250,6 +253,13 @@ class _StillWithJoints extends StatelessWidget {
                   : null,
             ),
           ),
+          Positioned(
+            left: showLabels ? AppSpacing.md : AppSpacing.xs,
+            right: showLabels ? AppSpacing.md : null,
+            bottom: showLabels ? AppSpacing.md : AppSpacing.xs,
+            child: _CallBadge(joints: marks, detailed: showLabels),
+          ),
+        ],
       ],
     );
   }
@@ -264,6 +274,9 @@ class _JointLinesPainter extends CustomPainter {
 
   /// Labels are drawn only when there is room for them.
   final TextStyle? labelStyle;
+
+  static const Color jointColor = AppColors.success;
+  static const Color referenceColor = AppColors.danger;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -303,16 +316,81 @@ class _JointLinesPainter extends CustomPainter {
       text.paint(canvas, box.topLeft + Offset(pad.left, pad.top));
     }
 
-    line(joints.joint, AppColors.trace, joints.jointLabel, left: true);
-    line(
-      joints.reference,
-      AppColors.traceAlt,
-      joints.referenceLabel,
-      left: false,
-    );
+    // Green for the joint that has to come down, red for the one it has to pass: green
+    // under red is a rep.
+    line(joints.joint, jointColor, joints.jointLabel, left: true);
+    line(joints.reference, referenceColor, joints.referenceLabel, left: false);
   }
 
   @override
   bool shouldRepaint(_JointLinesPainter oldDelegate) =>
       oldDelegate.joints != joints || oldDelegate.labelStyle != labelStyle;
+}
+
+/// The call on the still: "Rep" or "No rep", and full screen also how far the joint was
+/// from the one it is compared with.
+class _CallBadge extends StatelessWidget {
+  const _CallBadge({required this.joints, required this.detailed});
+
+  final CompareJoints joints;
+  final bool detailed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = depthStatusColor(joints.status);
+    final call = switch (joints.status) {
+      DepthStatus.passed => 'Rep',
+      DepthStatus.failed => 'No rep',
+      DepthStatus.inconclusive => 'Unclear',
+    };
+    final textTheme = Theme.of(context).textTheme;
+
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.background.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          border: Border.all(color: color),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: detailed ? AppSpacing.md : AppSpacing.xs + 2,
+            vertical: detailed ? AppSpacing.sm : 2,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                depthStatusIcon(joints.status),
+                size: detailed ? 18 : 12,
+                color: color,
+              ),
+              SizedBox(width: detailed ? AppSpacing.sm : 2),
+              Flexible(
+                child: Text.rich(
+                  TextSpan(
+                    text: call,
+                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                    children: <InlineSpan>[
+                      if (detailed)
+                        TextSpan(
+                          text: '  ${joints.measurement}',
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                    ],
+                  ),
+                  style: detailed ? textTheme.bodyMedium : textTheme.labelSmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

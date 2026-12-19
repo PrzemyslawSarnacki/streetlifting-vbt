@@ -54,12 +54,15 @@ Duration keyFrameOffset(Rep rep, RepKeyFrame frame) {
 }
 
 /// The two joints the depth rule compared, when [frame] of [rep] is the frame it was
-/// decided on and the rule is a comparison of two heights.
+/// decided on and the rule is a comparison of two heights; with the call and how far
+/// apart the two were, in words.
 ({
   JointMark joint,
   JointMark reference,
   String jointLabel,
   String referenceLabel,
+  DepthStatus status,
+  String measurement,
 })?
 comparedJoints(Rep rep, RepKeyFrame frame) {
   if (_decidedAt(rep, frame) == null) {
@@ -84,7 +87,24 @@ comparedJoints(Rep rep, RepKeyFrame frame) {
     reference: reference,
     jointLabel: jointLabel,
     referenceLabel: referenceLabel,
+    status: rep.depth.status,
+    measurement: _measurement(
+      rep.depth.marginMeters,
+      jointLabel,
+      referenceLabel.toLowerCase(),
+    ),
   );
+}
+
+/// "Shoulder 2 cm below elbow": the margin is how far the joint went below the one it
+/// is compared with, so it reads straight off the two lines.
+String _measurement(double marginMeters, String joint, String reference) {
+  final centimetres = (marginMeters * 100).abs().round();
+  if (centimetres == 0) {
+    return '$joint level with $reference';
+  }
+  final side = marginMeters > 0 ? 'below' : 'above';
+  return '$joint $centimetres cm $side $reference';
 }
 
 /// When the depth rule was decided, if that was at [frame] of the rep.
