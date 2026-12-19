@@ -114,6 +114,21 @@ void main() {
       expect(evidence.reference!.y, closeTo(_elbowHeight, 1e-9));
     });
 
+    test('shows the body at its bottom when the plate bottoms out later', () {
+      // A plate on a dip belt swings and lags the body: here by half a second. The
+      // shoulder is deepest at frame 45, 1.5 s in; the plate at 2.0 s.
+      double plate(int i) {
+        final j = math.max(0, i - 15);
+        final phase = 0.5 - 0.5 * math.cos(2 * math.pi * j / 90);
+        return _arm + (-0.04 - _arm) * phase;
+      }
+
+      final evidence = _judge(-0.04, barAt: plate).depth.evidence!;
+
+      expect(evidence.at.inMilliseconds, closeTo(1500, 70));
+      expect(evidence.joint!.y, greaterThan(evidence.reference!.y));
+    });
+
     test('does not guess when it is within measuring error', () {
       final depth = _judge(0.03).depth;
 

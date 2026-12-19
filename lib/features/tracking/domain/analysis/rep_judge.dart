@@ -65,9 +65,22 @@ class RepJudge {
       return DepthJudgement.unknown(rule);
     }
 
-    final window = judgeDepthAtLockout
-        ? _framesNear(run, segment.endTimestamp, segment.endTimestamp)
-        : _framesNear(run, segment.arrivalTimestamp, segment.bottomTimestamp);
+    // The bottom of the tracked point is not always the athlete's: a plate hanging from
+    // a dip belt swings, and reaches its lowest a third of a second after the body. The
+    // frames around the body's own bottom are always judged too.
+    final bodyBottom = judgeDepthAtLockout ? null : _bodyBottom(run, segment);
+    final window =
+        judgeDepthAtLockout
+              ? _framesNear(run, segment.endTimestamp, segment.endTimestamp)
+              : <int>{
+                  ..._framesNear(
+                    run,
+                    segment.arrivalTimestamp,
+                    segment.bottomTimestamp,
+                  ),
+                  if (bodyBottom != null) ..._framesAround(bodyBottom),
+                }.toList()
+          ..sort();
     final judgements = <(int, DepthJudgement)>[];
     var hidden = 0;
     for (final frame in window) {
@@ -194,7 +207,13 @@ class RepJudge {
     }
     final status = depthJudge.statusFor(margin);
     // An unclear call still shows the frame it got closest on, so the athlete can look.
-    final evidence = decidingFrame?.evidence;
+    //
+    // For a rule judged at the bottom, the frame shown is the deepest one by the rule's
+    // own measure, which is not always the frame the verdict came from: see
+    // [_deepestFrame].
+    final evidence = bodyBottom == null
+        ? decidingFrame?.evidence
+        : _jointsAt(bodyBottom) ?? decidingFrame?.evidence;
 
     // Like a pass, a stretch the model held steady can be believed; a fail cannot be,
     // when the same skeleton jumped elsewhere at the bottom: the steady part may be the
@@ -346,6 +365,137 @@ class RepJudge {
   // ---------------------------------------------------------------------------
 
   /// Analysed frames between two moments, widened by the judging window.
+  /// The frame where the athlete's body was lowest during [segment]: the bottom of the
+  /// rep, which is the picture shown of it.
+  ///
+  /// Taken from the joint that has to come down (the shoulder in a dip, the hip in a
+  /// squat) on the side the camera sees: its lowest point is the bottom the rule is about.
+  /// Not from the tracked point, which may be a plate swinging on a belt and bottoming
+  /// out a third of a second after the body; nor from the hips in a dip, which sink as
+  /// the torso tilts to press out. At the bottom of a deep dip the arm hides the shoulder
+  /// and the model guesses it for several frames; a five-frame median steadies it, and
+  /// on a flat bottom the first frame at the lowest is taken.
+  ///
+  /// Where the skeleton is not properly seen, the joint is the one the verdict uses,
+  /// rebuilt from the bones: a hidden shoulder may be drawn up on the arm next to the
+  /// elbow, which would put the bottom before it.
+  ///
+  /// Checked against recorded dips with three pose models: always inside the bottom
+  /// that can be seen in the video, where the plate and the hips were up to 0.3 s late.
+  int? _bodyBottom(SignalRun run, RepSegment segment) {
+    final span = _framesNear(run, segment.startTimestamp, segment.endTimestamp);
+    final heights = <int, double>{
+      for (final frame in span)
+        if (_lowJointY(_asJudged(poses[frame])) case final y?) frame: y,
+    };
+    if (heights.length < 3) {
+      return null;
+    }
+    double steadied(int frame) {
+      final values = <double>[
+        for (var f = frame - 2; f <= frame + 2; f++)
+          if (heights[f] case final y?) y,
+      ]..sort();
+      return values[(values.length - 1) ~/ 2];
+    }
+
+    int? lowest;
+    var lowestY = double.negativeInfinity;
+    for (final frame in heights.keys.toList()..sort()) {
+      final y = steadied(frame);
+      if (y > lowestY) {
+        lowestY = y;
+        lowest = frame;
+      }
+    }
+    return lowest;
+  }
+
+  /// [pose] as the verdict sees it: as drawn when it is well seen, with the hidden joint
+  /// rebuilt when not, and as drawn again when it cannot be rebuilt but is only short.
+  PoseFrame? _asJudged(PoseFrame? pose) {
+    if (pose == null) {
+      return null;
+    }
+    final skeleton = _skeleton(pose);
+    if (skeleton == _Skeleton.believable) {
+      return pose;
+    }
+    return _rebuilt(pose) ??
+        (skeleton == _Skeleton.foreshortened ? pose : null);
+  }
+
+  /// Height in the picture (larger is lower) of the joint that has to come down, over
+  /// the sides seen.
+  double? _lowJointY(PoseFrame? pose) {
+    final names = switch (depthJudge.rule) {
+      DepthRule.upperArmBelowElbow => const <String>[
+        JointNames.leftShoulder,
+        JointNames.rightShoulder,
+      ],
+      DepthRule.hipCreaseBelowKnee => const <String>[
+        JointNames.leftHip,
+        JointNames.rightHip,
+      ],
+      _ => const <String>[],
+    };
+    if (pose == null || names.isEmpty) {
+      return null;
+    }
+    final seen = <double>[
+      for (final name in names)
+        if (pose.jointNamed(name) case final joint?
+            when joint.confidence >= LandmarkTracking.minimumLikelihood)
+          joint.y,
+    ];
+    return seen.isEmpty ? null : seen.reduce((a, b) => a + b) / seen.length;
+  }
+
+  /// Frames within a couple of frames of [frame], the ones judged around the body's
+  /// bottom.
+  List<int> _framesAround(int frame) => <int>[
+    for (
+      var f = frame - _aroundBottomFrames;
+      f <= frame + _aroundBottomFrames;
+      f++
+    )
+      if (f >= 0 && f < poses.length) f,
+  ];
+
+  static const int _aroundBottomFrames = 3;
+
+  /// The joints the rule compares in [frame], for drawing on its picture.
+  ///
+  /// A well-seen skeleton is measured as it is. One whose arm (or thigh) looks short has
+  /// its hidden joint rebuilt from the bones, as the verdict does; failing that, it is
+  /// measured as drawn, and a frame with no usable skeleton is shown without joints.
+  DepthEvidence? _jointsAt(int frame) {
+    final pose = poses[frame];
+    if (pose == null) {
+      return null;
+    }
+    final skeleton = _skeleton(pose);
+    final measured = _judgeOf(pose);
+    if (skeleton == _Skeleton.believable && measured.evidence != null) {
+      return measured.evidence;
+    }
+    if (_rebuilt(pose) case final rebuilt?) {
+      if (_discounted(_judgeOf(rebuilt)).evidence case final evidence?) {
+        return evidence;
+      }
+    }
+    if (skeleton == _Skeleton.foreshortened && measured.evidence != null) {
+      return measured.evidence;
+    }
+    return DepthEvidence(at: pose.timestamp);
+  }
+
+  DepthJudgement _judgeOf(PoseFrame pose) => depthJudge.judge(
+    bottomPose: pose,
+    geometry: geometry,
+    scaleMetersPerShortEdge: metersPerShortEdge,
+  );
+
   List<int> _framesNear(SignalRun run, Duration from, Duration to) {
     final start = from - DepthTolerances.judgeWindow;
     final end = to + DepthTolerances.judgeWindow;
