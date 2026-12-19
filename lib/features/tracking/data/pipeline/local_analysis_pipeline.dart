@@ -20,6 +20,7 @@ import '../../domain/analysis/plate_track.dart';
 import '../../domain/analysis/analysis_result.dart';
 import '../../domain/analysis/arm_outline.dart';
 import '../../domain/analysis/body_side.dart';
+import '../../domain/analysis/camera_angle.dart';
 import '../../domain/analysis/camera_motion.dart';
 import '../../domain/analysis/depth_judge.dart';
 import '../../domain/analysis/frame_evidence_cache.dart';
@@ -441,21 +442,31 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       return;
     }
 
-    yield AnalysisSucceeded(
-      await _onOutline(
-        measured,
-        judge: RepJudge(
-          depthJudge: depthJudgeFor(
-            profile.depthRule,
-            dipStandard: request.dipDepthStandard,
-          ),
-          movement: profile.movement,
-          geometry: geometry,
-          metersPerShortEdge: measured.calibration.metersPerShortEdge,
-          poses: <PoseFrame?>[for (final item in evidence) item.pose],
-          plates: <PlateDetection?>[for (final item in evidence) item.plate],
-          judgeDepthAtLockout: profile.judgeDepthAtLockout,
+    final onOutline = await _onOutline(
+      measured,
+      judge: RepJudge(
+        depthJudge: depthJudgeFor(
+          profile.depthRule,
+          dipStandard: request.dipDepthStandard,
         ),
+        movement: profile.movement,
+        geometry: geometry,
+        metersPerShortEdge: measured.calibration.metersPerShortEdge,
+        poses: <PoseFrame?>[for (final item in evidence) item.pose],
+        plates: <PlateDetection?>[for (final item in evidence) item.plate],
+        judgeDepthAtLockout: profile.judgeDepthAtLockout,
+      ),
+    );
+    // A close depth call is not made from a camera at an angle; see [CameraAngle].
+    final spread = CameraAngle.sideSpread(<PoseFrame>[
+      for (final frame in raw) ?frame.pose,
+    ], geometry);
+    yield AnalysisSucceeded(
+      onOutline.copyWith(
+        reps: <Rep>[
+          for (final rep in onOutline.reps)
+            rep.copyWith(depth: CameraAngle.judged(rep.depth, spread)),
+        ],
       ),
     );
   }

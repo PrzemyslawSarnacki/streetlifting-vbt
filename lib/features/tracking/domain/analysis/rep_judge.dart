@@ -49,6 +49,9 @@ class RepJudge {
   // Depth
   // ---------------------------------------------------------------------------
 
+  /// Why a depth measured within its error of the line is not called.
+  static const String closeCallNote = 'Too close to call from this video.';
+
   /// Length of the upper arm when it lies flat to the camera (short-edge units), for
   /// measuring a dip on the athlete's outline; `null` for other rules, or when the arm
   /// was never seen whole.
@@ -294,9 +297,7 @@ class RepJudge {
       rule: rule,
       marginMeters: margin,
       confidence: confidences[confidences.length ~/ 2],
-      note: status == DepthStatus.inconclusive
-          ? 'Too close to call from this video.'
-          : null,
+      note: status == DepthStatus.inconclusive ? closeCallNote : null,
       evidence: evidence,
     );
   }
