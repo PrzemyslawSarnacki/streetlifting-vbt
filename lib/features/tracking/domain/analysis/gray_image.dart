@@ -15,13 +15,18 @@ class GrayImage {
   /// Row-major luminance, `0..255`.
   final Float32List data;
 
-  /// 64-bit FNV-1a hash of [bytes], for recognising a frame that was seen before.
+  /// A 52-bit hash of [bytes], for recognising a frame that was seen before.
+  ///
+  /// Two polynomial hashes modulo primes under 2^26, side by side: every step stays
+  /// below 2^53, so it is exact, and the same, on the phone and in a browser, where
+  /// integers are doubles.
   static int fingerprintOf(Uint8List bytes) {
-    var hash = 0xcbf29ce484222325;
+    var high = 0, low = 0;
     for (var i = 0; i < bytes.length; i++) {
-      hash = (hash ^ bytes[i]) * 0x100000001b3;
+      high = (high * 31 + bytes[i]) % 67108859;
+      low = (low * 37 + bytes[i]) % 67108837;
     }
-    return hash;
+    return high * 67108864 + low;
   }
 
   /// Reads a binary PGM (`P5`, 8-bit), or `null` when [bytes] is not one.

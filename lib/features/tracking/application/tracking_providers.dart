@@ -15,7 +15,8 @@ import '../data/ffmpeg_poster_frame_service.dart';
 import '../data/ffmpeg_video_frame_source.dart';
 import '../data/ffmpeg_video_trimming_service.dart';
 import '../data/gal_video_gallery_service.dart';
-import '../data/tflite_person_segmenter.dart';
+import '../data/tflite_person_segmenter.dart'
+    if (dart.library.js_interop) '../data/tflite_person_segmenter_stub.dart';
 import '../data/mlkit_pose_estimator.dart';
 import '../data/mock_pose_estimator.dart';
 import '../data/pipeline/local_analysis_pipeline.dart';
