@@ -33,6 +33,7 @@ class AppSettings {
     this.dipDepthStandard = DipDepthStandard.upperArmBelowHorizontal,
     this.rpeEstimationEnabled = true,
     this.showRepsInReserve = true,
+    this.lastExerciseId,
   });
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -74,6 +75,9 @@ class AppSettings {
         json['showRepsInReserve'],
         fallback: defaults.showRepsInReserve,
       ),
+      lastExerciseId: json['lastExerciseId'] is String
+          ? json['lastExerciseId'] as String
+          : null,
     );
   }
 
@@ -112,6 +116,10 @@ class AppSettings {
   /// as RPE expressed differently, so hiding it hides nothing.
   final bool showRepsInReserve;
 
+  /// The exercise last chosen on the Train screen, so a restart does not quietly
+  /// switch the athlete back to the first one in the list.
+  final String? lastExerciseId;
+
   bool get isImperial => weightUnit.isImperial;
 
   /// Capture rate guaranteed to be inside the supported range.
@@ -135,6 +143,7 @@ class AppSettings {
     DipDepthStandard? dipDepthStandard,
     bool? rpeEstimationEnabled,
     bool? showRepsInReserve,
+    String? lastExerciseId,
   }) {
     return AppSettings(
       weightUnit: weightUnit ?? this.weightUnit,
@@ -146,6 +155,7 @@ class AppSettings {
       dipDepthStandard: dipDepthStandard ?? this.dipDepthStandard,
       rpeEstimationEnabled: rpeEstimationEnabled ?? this.rpeEstimationEnabled,
       showRepsInReserve: showRepsInReserve ?? this.showRepsInReserve,
+      lastExerciseId: lastExerciseId ?? this.lastExerciseId,
     );
   }
 
@@ -159,6 +169,7 @@ class AppSettings {
     'dipDepthStandard': dipDepthStandard.name,
     'rpeEstimationEnabled': rpeEstimationEnabled,
     'showRepsInReserve': showRepsInReserve,
+    'lastExerciseId': lastExerciseId,
   };
 
   @override
@@ -173,7 +184,8 @@ class AppSettings {
             other.onboardingCompleted == onboardingCompleted &&
             other.dipDepthStandard == dipDepthStandard &&
             other.rpeEstimationEnabled == rpeEstimationEnabled &&
-            other.showRepsInReserve == showRepsInReserve;
+            other.showRepsInReserve == showRepsInReserve &&
+            other.lastExerciseId == lastExerciseId;
   }
 
   @override
@@ -187,5 +199,6 @@ class AppSettings {
     dipDepthStandard,
     rpeEstimationEnabled,
     showRepsInReserve,
+    lastExerciseId,
   );
 }

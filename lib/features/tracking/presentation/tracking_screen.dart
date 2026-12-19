@@ -13,6 +13,7 @@ import '../../../core/widgets/section_header.dart';
 import '../../../domain/entities/exercise.dart';
 import '../application/clip_import_controller.dart';
 import '../application/tracking_providers.dart';
+import 'exercise_sheet.dart';
 import 'library/clip_library_section.dart';
 
 /// The training hub: pick the movement, then film it, judge it live or import
@@ -180,68 +181,13 @@ class _ExerciseField extends ConsumerWidget {
     WidgetRef ref,
     Exercise selected,
   ) async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => _ExerciseSheet(
-        exercises: exercises,
-        selectedId: selected.id,
-      ),
+    final picked = await showExerciseSheet(
+      context,
+      exercises: exercises,
+      selectedId: selected.id,
     );
     if (picked != null) {
       ref.read(selectedExerciseIdProvider.notifier).select(picked);
     }
-  }
-}
-
-class _ExerciseSheet extends StatelessWidget {
-  const _ExerciseSheet({required this.exercises, required this.selectedId});
-
-  final List<Exercise> exercises;
-  final String selectedId;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final groups = <String, List<Exercise>>{
-      'Streetlifting': exercises.where((e) => e.isStreetlifting).toList(),
-      'Powerlifting': exercises.where((e) => !e.isStreetlifting).toList(),
-    }..removeWhere((_, items) => items.isEmpty);
-
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
-        ),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-          children: <Widget>[
-            for (final group in groups.entries) ...<Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.screenPadding,
-                  AppSpacing.sm,
-                  AppSpacing.screenPadding,
-                  AppSpacing.xs,
-                ),
-                child: Text(group.key, style: textTheme.labelMedium),
-              ),
-              for (final exercise in group.value)
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.screenPadding,
-                  ),
-                  title: Text(exercise.name),
-                  trailing: exercise.id == selectedId
-                      ? const Icon(Icons.check_rounded, color: AppColors.accent)
-                      : null,
-                  onTap: () => Navigator.of(context).pop(exercise.id),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 }

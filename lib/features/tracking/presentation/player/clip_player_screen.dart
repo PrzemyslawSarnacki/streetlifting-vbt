@@ -15,6 +15,7 @@ import '../../../../core/utils/build_context_extensions.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_empty_state.dart';
+import '../../../../domain/entities/exercise.dart';
 import '../../../../domain/entities/video_clip.dart';
 import '../../application/tracking_providers.dart';
 import '../../domain/analysis/analysis_result.dart';
@@ -23,6 +24,7 @@ import '../analysis/path_overlay.dart';
 import '../../../live_judge/application/live_judge_providers.dart';
 import '../../../live_judge/presentation/var_panel.dart';
 import '../analysis/pose_overlay.dart';
+import '../exercise_sheet.dart';
 import 'clip_video_view.dart';
 import 'playback_controls.dart';
 import 'set_finder_card.dart';
@@ -447,6 +449,15 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
                     ),
                     const Divider(height: AppSpacing.xxl),
                     Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.screenPadding,
+                        0,
+                        AppSpacing.screenPadding,
+                        AppSpacing.lg,
+                      ),
+                      child: ClipExerciseField(clip: clip),
+                    ),
+                    Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.screenPadding,
                       ),
@@ -731,5 +742,81 @@ class _PoseToggleButton extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// The clip's exercise, which decides how the set is found and judged.
+///
+/// A clip saved without one (older recordings, or imports made before an exercise
+/// was chosen) says so plainly, because the trim and the analysis can only guess the
+/// movement until it is set.
+class ClipExerciseField extends ConsumerWidget {
+  const ClipExerciseField({super.key, required this.clip});
+
+  final VideoClip clip;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final textTheme = Theme.of(context).textTheme;
+    final exercises = ref.watch(exercisesProvider).value ?? const <Exercise>[];
+    final current = exercises
+        .where((exercise) => exercise.id == clip.exerciseId)
+        .firstOrNull;
+
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        onTap: exercises.isEmpty ? null : () => _pick(context, ref, exercises),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.md,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('Exercise', style: textTheme.labelMedium),
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(
+                      current?.name ?? 'Not set: tap to choose',
+                      style: textTheme.titleMedium?.copyWith(
+                        color: current == null ? AppColors.warning : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.unfold_more_rounded, color: AppColors.textMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pick(
+    BuildContext context,
+    WidgetRef ref,
+    List<Exercise> exercises,
+  ) async {
+    final picked = await showExerciseSheet(
+      context,
+      exercises: exercises,
+      selectedId: clip.exerciseId,
+    );
+    if (picked == null || picked == clip.exerciseId) {
+      return;
+    }
+    await ref
+        .read(videoClipRepositoryProvider)
+        .save(clip.copyWith(exerciseId: picked));
+    ref
+      ..invalidate(videoClipProvider(clip.id))
+      ..invalidate(recentVideoClipsProvider);
   }
 }

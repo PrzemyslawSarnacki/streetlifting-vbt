@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,19 +40,45 @@ final exercisesProvider = FutureProvider<List<Exercise>>((ref) async {
   return repository.getAll();
 });
 
-/// Currently selected exercise id.
+/// The exercise being trained: what the Train screen shows and what a recording or
+/// an import is tagged with.
 ///
-/// `null` means "not chosen yet"; the UI falls back to the first exercise so the
-/// screen is never in a broken state before the athlete taps anything.
+/// Never "nothing chosen" once the catalog has loaded: it is the remembered choice,
+/// or the first exercise. It used to stay `null` until the athlete tapped the picker
+/// while the screen showed the first exercise, so clips were saved with no exercise
+/// at all, and the trim and the analysis had to guess the movement.
 class SelectedExerciseController extends Notifier<String?> {
   @override
-  String? build() => null;
+  String? build() {
+    final saved = ref.watch(
+      appSettingsProvider.select((settings) => settings.value?.lastExerciseId),
+    );
+    final exercises = ref.watch(exercisesProvider).value;
+    if (exercises == null || exercises.isEmpty) {
+      return saved;
+    }
+    if (saved != null && exercises.any((exercise) => exercise.id == saved)) {
+      return saved;
+    }
+    return exercises.first.id;
+  }
 
+  /// Chooses [exerciseId] and remembers it across restarts.
   void select(String? exerciseId) {
-    if (state == exerciseId) {
+    if (exerciseId == null || state == exerciseId) {
       return;
     }
     state = exerciseId;
+    unawaited(
+      ref
+          .read(settingsRepositoryProvider)
+          .update((settings) => settings.copyWith(lastExerciseId: exerciseId))
+          .then<void>((_) {}, onError: (Object error) {
+            ref.read(appLoggerProvider).warning(
+              'Could not remember the exercise: $error',
+            );
+          }),
+    );
   }
 }
 
