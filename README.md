@@ -127,6 +127,29 @@ flutter run --dart-define=APP_ENV=development --dart-define=POSE_ENGINE=mock
 | `POSE_ENGINE` | `mock` | `mock` or `mlkit` (ML Kit adapter lands in Phase 2) |
 | `CAMERA_TARGET_FPS` | `60` | Target capture rate; clamped to 30–60 |
 
+### Web app
+
+A one-screen version for any phone's browser, iPhone included. Pick the lift, enter
+the weight, choose a video, and get the rep verdicts, bottom stills with their lines,
+bar speed and, for squat and bench press, an estimated 1RM. It runs the same pipeline
+as the app, with MediaPipe's pose and segmentation models in the browser
+(`web/vision.js`, bridged in `lib/web_app/`). The video never leaves the phone.
+
+```bash
+flutter run -d chrome -t lib/main_web.dart          # develop
+flutter build web --release -t lib/main_web.dart    # build/web
+```
+
+**GitHub Pages.** `.github/workflows/pages.yml` tests, builds and publishes the site on
+every push to `main`. Turn it on once under Settings → Pages → Source: GitHub Actions.
+It is served at `https://<user>.github.io/<repo>/`. Pages needs a public repository
+on a free plan, and the site is public.
+
+The browser cannot read a video's frame rate, so videos are analysed at 30 fps. The
+models load from jsDelivr and Google's model storage on first use, about 25 MB, then
+come from the browser's cache. Add `?debug` to the address to keep every pose in
+`window.liftJudgeVision.debugLog`.
+
 ---
 
 ## Why the project builds without code generation
