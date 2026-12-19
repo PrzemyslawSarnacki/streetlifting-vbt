@@ -25,6 +25,7 @@ import 'analysis_setup_card.dart';
 import 'plate_scale_card.dart';
 import 'quality_card.dart';
 import 'rep_bar_chart.dart';
+import 'rep_key_frames_row.dart';
 import 'rep_verdict_strip.dart';
 import 'save_trimmed_video_button.dart';
 import 'signal_chart.dart';
@@ -68,16 +69,18 @@ class AnalysisPanel extends ConsumerWidget {
     });
 
     return switch (state) {
-      AnalysisIdle() => _IdlePanel(
-        clip: clip,
-        onRun: () => _run(ref),
-      ),
-      AnalysisRunning(:final processedFrames, :final totalFrames, :final stage) =>
+      AnalysisIdle() => _IdlePanel(clip: clip, onRun: () => _run(ref)),
+      AnalysisRunning(
+        :final processedFrames,
+        :final totalFrames,
+        :final stage,
+      ) =>
         _RunningPanel(
           stage: stage,
           processedFrames: processedFrames,
           totalFrames: totalFrames,
-          onCancel: () => ref.read(analysisControllerProvider.notifier).cancel(),
+          onCancel: () =>
+              ref.read(analysisControllerProvider.notifier).cancel(),
         ),
       AnalysisTrimReady(:final trim) => _TrimReadyPanel(
         clip: clip,
@@ -436,7 +439,15 @@ class _ResultPanelState extends ConsumerState<_ResultPanel> {
           ),
           if (activeRep != null) ...<Widget>[
             const SizedBox(height: AppSpacing.md),
-            RepDetailCard(rep: activeRep),
+            RepDetailCard(
+              rep: activeRep,
+              frames: RepKeyFramesRow(
+                clip: widget.clip,
+                rep: activeRep,
+                movement: result.profile.movement,
+                onSeekRequested: widget.onSeekRequested,
+              ),
+            ),
           ],
           const SizedBox(height: AppSpacing.lg),
         ],
@@ -558,10 +569,12 @@ class _ResultPanelState extends ConsumerState<_ResultPanel> {
                 .replaceResult(rescaled);
             widget.onResultRepublished?.call(rescaled);
           },
-        ),        if (result.insights.isNotEmpty) ...<Widget>[
+        ),
+        if (result.insights.isNotEmpty) ...<Widget>[
           const SizedBox(height: AppSpacing.lg),
           InsightList(insights: result.insights),
-        ],        if (result.warnings.isNotEmpty) ...<Widget>[
+        ],
+        if (result.warnings.isNotEmpty) ...<Widget>[
           const SizedBox(height: AppSpacing.lg),
           _Warnings(warnings: result.warnings),
         ],
@@ -611,7 +624,8 @@ class _ResultActions extends ConsumerWidget {
       children: <Widget>[
         if (canTrim && outcome == null)
           AppButton(
-            label: 'Trim to set · removes '
+            label:
+                'Trim to set · removes '
                 '${Formatters.clipDuration(clip.trimmedDuration - window.duration)}',
             icon: Icons.content_cut_rounded,
             tone: AppButtonTone.tonal,
@@ -623,7 +637,9 @@ class _ResultActions extends ConsumerWidget {
                 return;
               }
               if (result is AutoTrimApplied) {
-                onWindowShifted?.call(result.window.start - result.previousStart);
+                onWindowShifted?.call(
+                  result.window.start - result.previousStart,
+                );
               }
               _describeTrimOutcome(context, result);
             },
@@ -642,9 +658,7 @@ class _ResultActions extends ConsumerWidget {
                 await ref
                     .read(autoTrimControllerProvider.notifier)
                     .undo(outcome);
-                onWindowShifted?.call(
-                  outcome.previousStart - clip.trimStart,
-                );
+                onWindowShifted?.call(outcome.previousStart - clip.trimStart);
               },
               child: const Text('Undo'),
             ),
@@ -664,9 +678,7 @@ class _ResultActions extends ConsumerWidget {
           label: 'Log this set',
           icon: Icons.playlist_add_check_rounded,
           isLoading: isLogging,
-          onPressed: isLogging
-              ? null
-              : () => _logSet(context, ref),
+          onPressed: isLogging ? null : () => _logSet(context, ref),
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
@@ -696,12 +708,7 @@ class _ResultActions extends ConsumerWidget {
 
     final outcome = await ref
         .read(logAnalysisControllerProvider.notifier)
-        .log(
-          clip: clip,
-          result: result,
-          exercise: exercise,
-          weightKg: weight,
-        );
+        .log(clip: clip, result: result, exercise: exercise, weightKg: weight);
 
     if (!context.mounted) {
       return;
@@ -709,7 +716,9 @@ class _ResultActions extends ConsumerWidget {
 
     switch (outcome) {
       case LogAnalysisSucceeded(:final set):
-        context.showSnack('Logged ${set.repCount} reps of ${set.exerciseName}.');
+        context.showSnack(
+          'Logged ${set.repCount} reps of ${set.exerciseName}.',
+        );
       case LogAnalysisFailed(:final failure):
         context.showSnack(failure.userMessage);
     }
@@ -837,10 +846,7 @@ class _InlineNotice extends StatelessWidget {
         Icon(icon, size: 16, color: tone),
         const SizedBox(width: AppSpacing.sm),
         Expanded(
-          child: Text(
-            message,
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
+          child: Text(message, style: Theme.of(context).textTheme.labelSmall),
         ),
         if (action != null) action!,
       ],
@@ -942,9 +948,7 @@ class _ErrorPanel extends StatelessWidget {
               color: AppColors.warning,
             ),
             const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(message, style: textTheme.bodySmall),
-            ),
+            Expanded(child: Text(message, style: textTheme.bodySmall)),
           ],
         ),
         const SizedBox(height: AppSpacing.md),

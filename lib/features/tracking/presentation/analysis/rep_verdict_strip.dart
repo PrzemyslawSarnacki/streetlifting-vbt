@@ -159,9 +159,12 @@ class RepVerdictStrip extends StatelessWidget {
 /// Shown under the chip strip for the active rep, so the reason for the call ("3 cm
 /// short", "elbows reached 151°") is available without opening another screen.
 class RepDetailCard extends StatelessWidget {
-  const RepDetailCard({super.key, required this.rep});
+  const RepDetailCard({super.key, required this.rep, this.frames});
 
   final Rep rep;
+
+  /// Stills of the rep's key moments, shown under the rules they illustrate.
+  final Widget? frames;
 
   @override
   Widget build(BuildContext context) {
@@ -204,20 +207,28 @@ class RepDetailCard extends StatelessWidget {
               label: check.kind.label,
               detail: check.detail,
             ),
+          if (frames case final frames?) ...<Widget>[
+            const SizedBox(height: AppSpacing.md),
+            frames,
+          ],
           const SizedBox(height: AppSpacing.md),
           Row(
             children: <Widget>[
               Expanded(
                 child: _MiniStat(
                   label: 'Mean',
-                  value: Formatters.velocity(rep.metrics.meanConcentricVelocity),
+                  value: Formatters.velocity(
+                    rep.metrics.meanConcentricVelocity,
+                  ),
                   unit: Formatters.velocityUnit,
                 ),
               ),
               Expanded(
                 child: _MiniStat(
                   label: 'Peak',
-                  value: Formatters.velocity(rep.metrics.peakConcentricVelocity),
+                  value: Formatters.velocity(
+                    rep.metrics.peakConcentricVelocity,
+                  ),
                   unit: Formatters.velocityUnit,
                 ),
               ),
@@ -350,9 +361,9 @@ class DepthSummaryBadge extends StatelessWidget {
     if (judged.isEmpty) {
       return Text(
         'No rep could be fully judged',
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: AppColors.warning,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: AppColors.warning),
       );
     }
 

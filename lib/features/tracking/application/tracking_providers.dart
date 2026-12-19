@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -73,11 +74,14 @@ class SelectedExerciseController extends Notifier<String?> {
       ref
           .read(settingsRepositoryProvider)
           .update((settings) => settings.copyWith(lastExerciseId: exerciseId))
-          .then<void>((_) {}, onError: (Object error) {
-            ref.read(appLoggerProvider).warning(
-              'Could not remember the exercise: $error',
-            );
-          }),
+          .then<void>(
+            (_) {},
+            onError: (Object error) {
+              ref
+                  .read(appLoggerProvider)
+                  .warning('Could not remember the exercise: $error');
+            },
+          ),
     );
   }
 }
@@ -205,6 +209,32 @@ final plateDetectorProvider = Provider<PlateDetector>(
 final posterFrameServiceProvider = Provider<PosterFrameService>(
   (ref) => FfmpegPosterFrameService(logger: ref.watch(appLoggerProvider)),
 );
+
+/// A still of a clip's file at a moment, for showing one moment of a rep.
+///
+/// Keyed by the file and the time in it, so a re-analysis that finds the same moment
+/// reuses the picture. Null when the frame cannot be produced (no FFmpeg on this
+/// platform, a missing file): the caller shows that instead of a picture.
+final clipStillProvider = FutureProvider.autoDispose
+    .family<Uint8List?, ({String relativePath, Duration at})>((ref, key) async {
+      // Kept a while after the last viewer leaves: the rep under the playhead changes
+      // as the video plays, and coming back to a rep should not decode it again.
+      final link = ref.keepAlive();
+      Timer? release;
+      ref.onCancel(() => release = Timer(_stillRetention, link.close));
+      ref.onResume(() => release?.cancel());
+      ref.onDispose(() => release?.cancel());
+
+      final service = ref.watch(posterFrameServiceProvider);
+      if (!service.isAvailable) {
+        return null;
+      }
+      final file = await ref.watch(clipFileProvider(key.relativePath).future);
+      return service.extract(absolutePath: file.path, at: key.at);
+    });
+
+/// How long a still is kept after nothing shows it.
+const Duration _stillRetention = Duration(minutes: 5);
 
 /// Full analysis pipeline (frames -> pose -> reps -> metrics).
 ///
