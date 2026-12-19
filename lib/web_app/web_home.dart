@@ -119,6 +119,9 @@ class _WebHomeState extends State<WebHome> {
       plateDetector: const WebPlateDetector(),
       personSegmenter: WebPersonSegmenter(bridge),
       stillAt: (clip, at) => session.still(at),
+      // A browser is slower than the app and a friend can wait: about ten frames a
+      // second on a laptop, so this covers a few minutes of video.
+      timeout: const Duration(minutes: 15),
     );
     final heightCm = double.tryParse(_height.text.replaceAll(',', '.'));
     _run = pipeline
@@ -280,8 +283,8 @@ class _WebHomeState extends State<WebHome> {
                         LinearProgressIndicator(value: _progress),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
-                          'Keep this page open. A 20-second video takes about a '
-                          'minute on a phone.',
+                          'Keep this page open. Each second of video takes a '
+                          'few seconds to check.',
                           style: text.bodySmall?.copyWith(
                             color: AppColors.textMuted,
                           ),

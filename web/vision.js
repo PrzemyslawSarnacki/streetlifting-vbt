@@ -85,13 +85,6 @@ async function seek(video, seconds) {
     video.currentTime = target;
     await seeked;
   }
-  // Wait for the frame to be presented, where the browser can say so.
-  if (video.requestVideoFrameCallback) {
-    await Promise.race([
-      new Promise((resolve) => video.requestVideoFrameCallback(resolve)),
-      new Promise((resolve) => setTimeout(resolve, 60)),
-    ]);
-  }
 }
 
 function scaled(width, height, shortEdge) {

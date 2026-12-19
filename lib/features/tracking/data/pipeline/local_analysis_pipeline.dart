@@ -89,6 +89,7 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     RepMetricsCalculator metricsCalculator = const RepMetricsCalculator(),
     PersonSegmenter? personSegmenter,
     StillReader? stillAt,
+    this.timeout = AnalysisRun.timeout,
   }) : _frameSource = frameSource,
        _personSegmenter = personSegmenter,
        _stillAt = stillAt,
@@ -106,6 +107,9 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
   /// With [_stillAt], judges a dip on the athlete's outline; see [_onOutline].
   final PersonSegmenter? _personSegmenter;
   final StillReader? _stillAt;
+
+  /// How long one analysis may run before it is stopped.
+  final Duration timeout;
 
   @override
   String get backendName =>
@@ -220,10 +224,10 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
 
     try {
       await for (final frame in _frameSource.frames(clip, plan)) {
-        if (stopwatch.elapsed > AnalysisRun.timeout) {
+        if (stopwatch.elapsed > timeout) {
           yield AnalysisFailed(
             VideoProcessingException(
-              'Analysis took longer than ${AnalysisRun.timeout.inMinutes} '
+              'Analysis took longer than ${timeout.inMinutes} '
               'minutes and was stopped.',
             ),
           );
