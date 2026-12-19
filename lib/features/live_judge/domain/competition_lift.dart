@@ -47,6 +47,13 @@ enum CompetitionLift {
   };
 
   /// Whether the lift moves a barbell, whose plate the referee can follow.
+  /// The command that ends a planned pause: the athlete may finish the rep.
+  String get pauseCommand => switch (this) {
+    CompetitionLift.bench => 'Press!',
+    CompetitionLift.squat || CompetitionLift.dip => 'Up!',
+    CompetitionLift.pullUp || CompetitionLift.muscleUp => 'Down!',
+  };
+
   bool get isBarbell =>
       this == CompetitionLift.squat || this == CompetitionLift.bench;
 

@@ -54,6 +54,13 @@ class VarPanel extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.xs),
+            if (!log.plan.isFree)
+              Text(
+                'Planned: ${log.plan.summary}',
+                style: textTheme.bodySmall?.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              ),
             Text(
               verdicts.isEmpty
                   ? 'The referee made no call on a rep in this recording.'
@@ -108,6 +115,19 @@ class _CallRow extends StatelessWidget {
               ),
             ),
             Expanded(child: Text(call.text)),
+            if (call.tempo case final tempo?)
+              Padding(
+                padding: const EdgeInsets.only(left: AppSpacing.sm),
+                child: Text(
+                  tempo.label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.textSecondary,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ),
             if (call.isGood != null)
               const Icon(
                 Icons.play_arrow_rounded,

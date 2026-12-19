@@ -5,6 +5,9 @@
 // <pose.json> is a list of frames at 30 fps, each a map of joint name to
 // [x / width, y / height, confidence] on a 720×1280 frame. [hold-s] seconds of the first
 // pose are played first, because the example clips start at the rep.
+//
+// PAUSE=<s> LOWER=<s> REPS=<n> judge against a set plan: a pause at the turning point,
+// the least lowering time, and a rep target. Each judged rep prints its tempo.
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +16,7 @@ import 'package:lift_judge/features/live_judge/domain/live_plate_tracker.dart';
 import 'package:lift_judge/features/tracking/data/circle_plate_detector.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/gray_image.dart';
 import 'package:lift_judge/features/live_judge/domain/live_referee.dart';
+import 'package:lift_judge/features/live_judge/domain/set_plan.dart';
 import 'package:lift_judge/features/tracking/domain/pose_estimator.dart';
 
 void main(List<String> args) {
@@ -33,7 +37,19 @@ void main(List<String> args) {
   const height = 1280.0;
   const sourceFps = 30.0;
 
-  final referee = LiveReferee(lift: lift, mode: mode);
+  Duration seconds(String name) => Duration(
+    milliseconds: ((double.tryParse(Platform.environment[name] ?? '') ?? 0) * 1000)
+        .round(),
+  );
+  final referee = LiveReferee(
+    lift: lift,
+    mode: mode,
+    plan: SetPlan(
+      pause: seconds('PAUSE'),
+      lowering: seconds('LOWER'),
+      reps: int.tryParse(Platform.environment['REPS'] ?? ''),
+    ),
+  );
   final stride = (sourceFps / fps).round().clamp(1, 30);
   final holdFrames = (hold * sourceFps).round();
   var lastPrompt = '';
@@ -79,7 +95,10 @@ void main(List<String> args) {
       plate: plate,
     );
     for (final call in calls) {
-      stdout.writeln('  ${call.toString().padRight(28)} ${call.fault?.name ?? ''}');
+      stdout.writeln(
+        '  ${call.toString().padRight(28)} ${call.fault?.name ?? ''}'
+        '${call.tempo == null ? '' : '  ${call.tempo!.label}'}',
+      );
     }
     final trace = referee.lastTrace;
     if (Platform.environment['TRACE'] == '1' && trace != null) {

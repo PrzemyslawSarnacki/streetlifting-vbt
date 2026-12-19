@@ -1,4 +1,5 @@
 import 'competition_lift.dart';
+import 'set_plan.dart';
 
 /// What a referee call is.
 enum JudgeCallKind {
@@ -45,7 +46,13 @@ enum JudgeFault {
   doubleMove('Double move!'),
 
   /// Bench pressed before the bar was still on the chest.
-  press('Press!');
+  press('Press!'),
+
+  /// Moved before the pause was over.
+  pause('Pause!'),
+
+  /// Lowered faster than the planned tempo.
+  tempo('Tempo!');
 
   const JudgeFault(this.word);
 
@@ -70,6 +77,7 @@ class JudgeCall {
     this.rep,
     this.isGood,
     this.fault,
+    this.tempo,
   });
 
   factory JudgeCall.fromJson(Map<String, dynamic> json) => JudgeCall(
@@ -79,6 +87,9 @@ class JudgeCall {
     rep: (json['rep'] as num?)?.toInt(),
     isGood: json['good'] as bool?,
     fault: JudgeFault.fromName(json['fault'] as String?),
+    tempo: json['tempo'] is Map
+        ? RepTempo.fromJson((json['tempo'] as Map).cast<String, dynamic>())
+        : null,
   );
 
   /// Time from the start of judging (and of the recording, when one was made).
@@ -95,6 +106,9 @@ class JudgeCall {
   final bool? isGood;
   final JudgeFault? fault;
 
+  /// For a count or a verdict: how long the rep took.
+  final RepTempo? tempo;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'atUs': at.inMicroseconds,
     'kind': kind.name,
@@ -102,6 +116,7 @@ class JudgeCall {
     'rep': ?rep,
     'good': ?isGood,
     'fault': ?fault?.name,
+    'tempo': ?tempo?.toJson(),
   };
 
   @override
@@ -116,6 +131,7 @@ class JudgeLog {
     required this.mode,
     required this.calls,
     required this.recordedAt,
+    this.plan = SetPlan.free,
   });
 
   factory JudgeLog.fromJson(Map<String, dynamic> json) => JudgeLog(
@@ -131,6 +147,9 @@ class JudgeLog {
     recordedAt:
         DateTime.tryParse(json['recordedAt'] as String? ?? '') ??
         DateTime.fromMillisecondsSinceEpoch(0),
+    plan: json['plan'] is Map
+        ? SetPlan.fromJson((json['plan'] as Map).cast<String, dynamic>())
+        : SetPlan.free,
   );
 
   final String clipId;
@@ -138,6 +157,9 @@ class JudgeLog {
   final JudgingMode mode;
   final List<JudgeCall> calls;
   final DateTime recordedAt;
+
+  /// The pause, tempo and reps the set was judged against.
+  final SetPlan plan;
 
   /// Reps judged, counted and failed.
   Iterable<JudgeCall> get judged => calls.where(
@@ -152,5 +174,6 @@ class JudgeLog {
     'mode': mode.name,
     'calls': <Map<String, dynamic>>[for (final call in calls) call.toJson()],
     'recordedAt': recordedAt.toIso8601String(),
+    'plan': plan.toJson(),
   };
 }

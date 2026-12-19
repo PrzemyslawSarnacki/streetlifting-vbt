@@ -6,6 +6,7 @@ import 'competition_lift.dart';
 import 'judge_call.dart';
 import 'live_body.dart';
 import 'live_plate_tracker.dart';
+import 'set_plan.dart';
 
 /// Thresholds of the live referee. Lengths are in torso lengths (shoulder to hip, about
 /// 50 cm), so they hold at any distance from the camera.
@@ -18,6 +19,9 @@ abstract final class RefereeTuning {
 
   /// Travel from the start position that starts a rep (about 4 cm).
   static const double moveStart = 0.08;
+
+  /// Travel under which the athlete is still at the start position (about 1.5 cm).
+  static const double leftStart = 0.03;
 
   /// Travel a movement must reach to be judged as an attempt (about 10 cm, under half
   /// a dip); anything smaller is ignored.
@@ -70,6 +74,10 @@ abstract final class RefereeTuning {
   static const double noseToChin = 0.16;
   static const double wristToBar = 0.08;
 
+  /// How far into the rep a hold counts as the pause at the turning point (about 12 cm):
+  /// not a stall on the way.
+  static const double pauseDepth = 3 * moveStart;
+
   /// Muscle-up: how far the shoulders must be above the hands to be over the bar.
   static const double overTheBar = 0.10;
 }
@@ -121,6 +129,10 @@ enum RefereePhase {
 /// * **Double move**: going back the way the rep came during the return.
 /// * **Bench pause**: "Press!" once the bar is still at the bottom; pressing before it is
 ///   a no lift.
+/// * **The set plan** ([SetPlan]): a pause held at the turning point before the command
+///   ("Press!", "Up!", "Down!"), moving early being "Pause!"; a lowering tempo, going
+///   down too fast being "Tempo!"; and a rep target, after which the set is racked.
+///   Every judged rep carries its measured [RepTempo].
 ///
 /// The squat and the bench follow the plate when one is given: the pose model loses a
 /// lying athlete for whole seconds, and the rack hides a squatter's hips. The plate's
@@ -137,11 +149,15 @@ class LiveReferee {
     required this.lift,
     required this.mode,
     this.dipStandard = DipDepthStandard.upperArmBelowHorizontal,
-  });
+    SetPlan plan = SetPlan.free,
+  }) : plan = plan.forLift(lift);
 
   final CompetitionLift lift;
   final JudgingMode mode;
   final DipDepthStandard dipStandard;
+
+  /// The pause, tempo and reps asked for.
+  final SetPlan plan;
 
   RefereePhase _phase = RefereePhase.waiting;
   RefereePhase get phase => _phase;
@@ -164,6 +180,12 @@ class LiveReferee {
   final List<({Duration at, double value})> _track =
       <({Duration at, double value})>[];
 
+  /// The ruler of the newest frame, for stillness before the set's ruler is fixed.
+  double _frameRuler = 1;
+
+  /// The last moment the athlete was at the start position: where a rep began.
+  Duration? _atOriginAt;
+
   Duration? _lastSeen;
   Duration? _outOfPositionSince;
   Duration? _unlockedSince;
@@ -181,8 +203,15 @@ class LiveReferee {
   bool _returning = false;
   bool _reached = false;
   bool _doubleMove = false;
-  bool _pressGiven = false;
-  bool _pressedEarly = false;
+  bool _commandGiven = false;
+  bool _movedEarly = false;
+  /// When the rep got to its turning point, give or take [RefereeTuning.stillRange].
+  Duration _furthestAt = Duration.zero;
+  double _furthestMarked = 0;
+  Duration? _pauseFrom;
+  double _pauseTravel = 0;
+  Duration? _returnAt;
+  Duration? _backAt;
 
   /// Reads one pose, and the plate when it was found, and returns the calls to make now.
   List<JudgeCall> observe(PoseFrame frame, {PlateSighting? plate}) {
@@ -245,6 +274,7 @@ class LiveReferee {
     }
     _ruler = _rulerOf(view);
     _origin = _anchor(view);
+    _atOriginAt = at;
     _onPlate = view.plate != null;
     _phase = RefereePhase.ready;
     _attempt++;
@@ -260,8 +290,14 @@ class LiveReferee {
   }
 
   List<JudgeCall> _waitForMove(Duration at, _View view) {
-    if (_travel(view) > RefereeTuning.moveStart) {
-      _beginRep(at);
+    final travel = _travel(view);
+    if (travel.abs() < RefereeTuning.leftStart) {
+      _atOriginAt = at;
+    }
+    if (travel > RefereeTuning.moveStart) {
+      // The rep began when the athlete left the start, a frame or two before it showed.
+      final left = _atOriginAt;
+      _beginRep(left != null && at - left < RefereeTuning.holdStill ? left : at);
       return _followRep(at, view);
     }
     // Settling in the start position moves the reference with the athlete.
@@ -279,8 +315,14 @@ class LiveReferee {
     _returning = false;
     _reached = false;
     _doubleMove = false;
-    _pressGiven = false;
-    _pressedEarly = false;
+    _commandGiven = false;
+    _movedEarly = false;
+    _furthestAt = at;
+    _furthestMarked = 0;
+    _pauseFrom = null;
+    _pauseTravel = 0;
+    _returnAt = null;
+    _backAt = null;
     _unlockedSince = null;
     _prompt = '';
   }
@@ -295,31 +337,26 @@ class LiveReferee {
     }
 
     final calls = <JudgeCall>[];
+    if (travel > _furthestMarked + RefereeTuning.stillRange) {
+      _furthestAt = at;
+      _furthestMarked = travel;
+    }
     _furthest = math.max(_furthest, travel);
     if (!_returning && travel < _furthest - RefereeTuning.turnBack) {
       _returning = true;
+      _returnAt = at;
       _closest = travel;
-      if (lift == CompetitionLift.bench &&
-          mode == JudgingMode.attempt &&
-          !_pressGiven) {
-        _pressedEarly = true;
+      if (_waitsForCommand && !_commandGiven) {
+        _movedEarly = true;
       }
     }
 
-    // Bench: the press command once the bar is still at the bottom.
-    if (lift == CompetitionLift.bench &&
-        mode == JudgingMode.attempt &&
-        !_pressGiven &&
-        !_returning &&
-        _furthest > 3 * RefereeTuning.moveStart &&
-        _isStill(at)) {
-      _pressGiven = true;
-      _prompt = '';
-      calls.add(JudgeCall(at: at, kind: JudgeCallKind.command, text: 'Press!'));
-    }
-
     if (!_returning) {
+      calls.addAll(_holdAtTurn(at, travel));
       return calls;
+    }
+    if (_backAt == null && _inStartPosition(view)) {
+      _backAt = at;
     }
 
     _closest = math.min(_closest, travel);
@@ -355,6 +392,60 @@ class LiveReferee {
     return calls;
   }
 
+  /// Times the hold at the turning point, and gives the command when it was long enough.
+  List<JudgeCall> _holdAtTurn(Duration at, double travel) {
+    if (_furthest <= RefereeTuning.pauseDepth) {
+      return const <JudgeCall>[];
+    }
+    // Moving on from where the hold began (deeper, usually) starts it again.
+    if (_pauseFrom != null &&
+        (travel - _pauseTravel).abs() > 2 * RefereeTuning.stillRange) {
+      _pauseFrom = null;
+    }
+    if (_pauseFrom == null && _isStill(at)) {
+      // Stillness is seen once it has lasted; it began that long ago.
+      final began = at - RefereeTuning.holdStill;
+      _pauseFrom = began > _furthestAt ? began : _furthestAt;
+      _pauseTravel = travel;
+    }
+    final from = _pauseFrom;
+    if (!_waitsForCommand || _commandGiven || from == null) {
+      return const <JudgeCall>[];
+    }
+    final needed = plan.hasPause ? plan.pause : RefereeTuning.holdStill;
+    if (at - from < needed) {
+      _prompt = 'Pause…';
+      return const <JudgeCall>[];
+    }
+    _commandGiven = true;
+    _prompt = '';
+    return <JudgeCall>[
+      JudgeCall(at: at, kind: JudgeCallKind.command, text: lift.pauseCommand),
+    ];
+  }
+
+  /// Whether the rep waits for a command at the turning point: a planned pause, or the
+  /// competition bench.
+  bool get _waitsForCommand =>
+      plan.hasPause ||
+      (lift == CompetitionLift.bench && mode == JudgingMode.attempt);
+
+  /// How long the rep that ends at [at] took.
+  RepTempo _tempoOf(Duration at) {
+    final started = _repStartedAt ?? at;
+    final turned = _returnAt ?? at;
+    final back = _backAt ?? at;
+    final pauseFrom = _pauseFrom;
+    final first = _furthestAt - started;
+    final pause = pauseFrom == null || turned < pauseFrom
+        ? Duration.zero
+        : turned - pauseFrom;
+    final second = back > turned ? back - turned : Duration.zero;
+    return lift.startsAtTop
+        ? RepTempo(down: first, pause: pause, up: second)
+        : RepTempo(down: second, pause: pause, up: first);
+  }
+
   List<JudgeCall> _followMuscleUp(Duration at, _View view, double travel) {
     _furthest = math.max(_furthest, travel);
     final body = view.body;
@@ -388,6 +479,10 @@ class LiveReferee {
       _outOfPositionSince = null;
       _phase = RefereePhase.waiting;
       _ruler = 0;
+      if (mode == JudgingMode.reps) {
+        // A new set.
+        _count = 0;
+      }
       _prompt = _startHint;
     }
     return const <JudgeCall>[];
@@ -409,10 +504,13 @@ class LiveReferee {
       _origin = _anchor(view);
       return const <JudgeCall>[];
     }
+    final tempo = _tempoOf(at);
     final fault = !_reached
         ? _targetFault
-        : _pressedEarly
-        ? JudgeFault.press
+        : _movedEarly
+        ? (plan.hasPause ? JudgeFault.pause : JudgeFault.press)
+        : _tooFast(tempo)
+        ? JudgeFault.tempo
         : _doubleMove
         ? JudgeFault.doubleMove
         : !lockedOut
@@ -433,7 +531,7 @@ class LiveReferee {
           ? RefereePhase.returning
           : RefereePhase.ready;
       _prompt = good ? '' : fault.word;
-      return <JudgeCall>[
+      final calls = <JudgeCall>[
         JudgeCall(
           at: at,
           kind: JudgeCallKind.count,
@@ -441,8 +539,18 @@ class LiveReferee {
           rep: _count + (good ? 0 : 1),
           isGood: good,
           fault: fault,
+          tempo: tempo,
         ),
       ];
+      final target = plan.reps;
+      if (good && target != null && _count >= target) {
+        _phase = RefereePhase.done;
+        _prompt = 'Set done — $_count of $target';
+        calls.add(
+          JudgeCall(at: at, kind: JudgeCallKind.command, text: lift.endCommand),
+        );
+      }
+      return calls;
     }
 
     _count++;
@@ -462,9 +570,14 @@ class LiveReferee {
         rep: _attempt,
         isGood: good,
         fault: fault,
+        tempo: tempo,
       ),
     ];
   }
+
+  /// Whether the rep was lowered faster than the plan asks.
+  bool _tooFast(RepTempo tempo) =>
+      plan.hasLowering && tempo.down < plan.lowering - SetPlan.loweringSlack;
 
   // ---------------------------------------------------------------------------
   // The lift's rules
@@ -669,7 +782,10 @@ class LiveReferee {
   }
 
   void _remember(Duration at, _View view) {
-    _track.add((at: at, value: _anchor(view) / _rulerOf(view)));
+    // Raw positions: dividing each by its own frame's torso would make the torso's
+    // wobble look like movement.
+    _frameRuler = _rulerOf(view);
+    _track.add((at: at, value: _anchor(view)));
     final from = at - RefereeTuning.holdStill;
     while (_track.length > 2 && _track[1].at <= from) {
       _track.removeAt(0);
@@ -688,7 +804,8 @@ class LiveReferee {
       low = math.min(low, sample.value);
       high = math.max(high, sample.value);
     }
-    return high - low < RefereeTuning.stillRange;
+    final ruler = _ruler > 0 ? _ruler : _frameRuler;
+    return (high - low) / ruler < RefereeTuning.stillRange;
   }
 
   static double _gap(LivePoint a, LivePoint b) =>

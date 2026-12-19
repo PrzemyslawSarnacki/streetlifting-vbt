@@ -9,6 +9,7 @@ import '../domain/judge_call.dart';
 import '../domain/live_plate_tracker.dart';
 import '../domain/live_ports.dart';
 import '../domain/live_referee.dart';
+import '../domain/set_plan.dart';
 import '../../tracking/domain/pose_estimator.dart';
 import 'live_judge_providers.dart';
 
@@ -17,12 +18,15 @@ class LiveJudgeState {
   const LiveJudgeState({
     this.lift = CompetitionLift.squat,
     this.mode = JudgingMode.attempt,
+    this.plan = SetPlan.free,
     this.voiceOn = true,
     this.saveVar = true,
     this.isJudging = false,
     this.prompt = '',
     this.count = 0,
     this.lastCall,
+    this.lastTempo,
+    this.setDone = false,
     this.calls = const <JudgeCall>[],
     this.framesPerSecond = 0,
     this.seesPlate = false,
@@ -32,6 +36,10 @@ class LiveJudgeState {
 
   final CompetitionLift lift;
   final JudgingMode mode;
+
+  /// Pause, lowering tempo and rep target, as chosen. [effectivePlan] is what the
+  /// referee follows.
+  final SetPlan plan;
   final bool voiceOn;
 
   /// Whether the camera records while judging, so the set can be reviewed (VAR).
@@ -40,6 +48,12 @@ class LiveJudgeState {
   final String prompt;
   final int count;
   final JudgeCall? lastCall;
+
+  /// How long the last judged rep took.
+  final RepTempo? lastTempo;
+
+  /// The rep target was reached.
+  final bool setDone;
   final List<JudgeCall> calls;
 
   /// Frames the referee looked at in the last second.
@@ -50,12 +64,19 @@ class LiveJudgeState {
   final String? savedClipId;
   final String? error;
 
+  /// The plan as this lift and mode can follow it: a rep target only counts reps.
+  SetPlan get effectivePlan {
+    final forLift = plan.forLift(lift);
+    return mode == JudgingMode.reps ? forLift : forLift.copyWith(clearReps: true);
+  }
+
   int get goodReps => calls.where((call) => call.isGood ?? false).length;
   int get noReps => calls.where((call) => call.isGood == false).length;
 
   LiveJudgeState copyWith({
     CompetitionLift? lift,
     JudgingMode? mode,
+    SetPlan? plan,
     bool? voiceOn,
     bool? saveVar,
     bool? isJudging,
@@ -63,6 +84,9 @@ class LiveJudgeState {
     int? count,
     JudgeCall? lastCall,
     bool clearLastCall = false,
+    RepTempo? lastTempo,
+    bool clearLastTempo = false,
+    bool? setDone,
     List<JudgeCall>? calls,
     double? framesPerSecond,
     bool? seesPlate,
@@ -73,12 +97,15 @@ class LiveJudgeState {
   }) => LiveJudgeState(
     lift: lift ?? this.lift,
     mode: mode ?? this.mode,
+    plan: plan ?? this.plan,
     voiceOn: voiceOn ?? this.voiceOn,
     saveVar: saveVar ?? this.saveVar,
     isJudging: isJudging ?? this.isJudging,
     prompt: prompt ?? this.prompt,
     count: count ?? this.count,
     lastCall: clearLastCall ? null : (lastCall ?? this.lastCall),
+    lastTempo: clearLastTempo ? null : (lastTempo ?? this.lastTempo),
+    setDone: setDone ?? this.setDone,
     calls: calls ?? this.calls,
     framesPerSecond: framesPerSecond ?? this.framesPerSecond,
     seesPlate: seesPlate ?? this.seesPlate,
@@ -112,7 +139,8 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
 
   /// Calls waiting to be saved with the recording.
   List<JudgeCall>? _pendingLog;
-  ({CompetitionLift lift, JudgingMode mode, DateTime at})? _pendingInfo;
+  ({CompetitionLift lift, JudgingMode mode, SetPlan plan, DateTime at})?
+  _pendingInfo;
 
   /// The least time between two frames the referee looks at: at most about 15 a second.
   static const Duration minimumFrameGap = Duration(milliseconds: 60);
@@ -144,6 +172,31 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     }
   }
 
+  /// Pause at the turning point; zero for none.
+  void setPause(Duration pause) {
+    if (!state.isJudging) {
+      state = state.copyWith(plan: state.plan.copyWith(pause: pause));
+    }
+  }
+
+  /// Least lowering time; zero for any speed.
+  void setLowering(Duration lowering) {
+    if (!state.isJudging) {
+      state = state.copyWith(plan: state.plan.copyWith(lowering: lowering));
+    }
+  }
+
+  /// Good reps to do; `null` for an open set.
+  void setRepTarget(int? reps) {
+    if (!state.isJudging) {
+      state = state.copyWith(
+        plan: reps == null
+            ? state.plan.copyWith(clearReps: true)
+            : state.plan.copyWith(reps: reps.clamp(1, 30)),
+      );
+    }
+  }
+
   void setVoice(bool on) => state = state.copyWith(voiceOn: on);
 
   void setSaveVar(bool on) {
@@ -164,6 +217,7 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     _referee = LiveReferee(
       lift: state.lift,
       mode: state.mode,
+      plan: state.effectivePlan,
       dipStandard:
           settings?.dipDepthStandard ??
           DipDepthStandard.upperArmBelowHorizontal,
@@ -177,6 +231,8 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       count: 0,
       calls: const <JudgeCall>[],
       clearLastCall: true,
+      clearLastTempo: true,
+      setDone: false,
       clearSavedClip: true,
       clearError: true,
     );
@@ -198,7 +254,12 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       ..start();
     if (state.saveVar) {
       _pendingLog = <JudgeCall>[];
-      _pendingInfo = (lift: state.lift, mode: state.mode, at: DateTime.now());
+      _pendingInfo = (
+        lift: state.lift,
+        mode: state.mode,
+        plan: state.effectivePlan,
+        at: DateTime.now(),
+      );
       await camera.startRecording(state.lift, (frame) => _onFrame(session, frame));
     } else {
       _pendingLog = null;
@@ -240,6 +301,7 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
             mode: info.mode,
             calls: calls,
             recordedAt: info.at,
+            plan: info.plan,
           ),
         );
     ref.invalidate(judgeLogProvider(clipId));
@@ -303,8 +365,16 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
           frame.timestamp - _recentFrames.first > const Duration(seconds: 1)) {
         _recentFrames.removeAt(0);
       }
+      final tempo = calls.reversed
+          .map((call) => call.tempo)
+          .whereType<RepTempo>()
+          .firstOrNull;
       state = state.copyWith(
         prompt: referee.prompt,
+        lastTempo: tempo,
+        setDone:
+            state.effectivePlan.reps != null &&
+            referee.phase == RefereePhase.done,
         count: referee.count,
         lastCall: calls.isEmpty ? null : calls.last,
         calls: calls.isEmpty ? null : <JudgeCall>[...state.calls, ...calls],

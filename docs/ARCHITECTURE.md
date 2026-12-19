@@ -490,6 +490,16 @@ camera frame (NV21 / BGRA, 720p30)
 * **The plate leads bar lifts.** A lying athlete's pose is unreliable and the rack hides the
   squatter's hips, so bench and squat follow the plate (the same rim search as offline) and
   bench drops the arm checks while the plate is tracked.
+* **Set plan: pause, tempo, reps.** A planned pause starts when the athlete is still at
+  the turning point (bottom, or top of a pull-up) and ends with the command: *Press!* on the
+  bench, *Up!* on squat and dip, *Down!* on the pull-up. Moving first is *Pause!*. A
+  lowering tempo is checked with 0.5 s of slack (*Tempo!*), and a rep target ends the set
+  with *Rack!* or *Finish!*. Every judged rep carries its measured down, pause and up times.
+  They are shown live and kept in the VAR. Stillness is measured against the set's fixed
+  ruler, not each frame's torso, which wobbles as the hips move, and a rep is dated from
+  when the athlete left the start, not from when the movement crossed the threshold. On the
+  example dips the times land within about 0.1 s of a frame-by-frame reading. The
+  competition bench's *Press!* is the same mechanism with a hold of 0.4 s.
 * **Jitter makes no rep.** A movement that missed the target and was either short or quick
   is ignored, not judged.
 * **VAR.** With it on, the camera records while judging and the calls are timed from the

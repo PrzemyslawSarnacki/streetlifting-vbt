@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +10,7 @@ import 'package:lift_judge/features/live_judge/data/isolate_live_plate_finder.da
 import 'package:lift_judge/features/live_judge/domain/competition_lift.dart';
 import 'package:lift_judge/features/live_judge/domain/judge_call.dart';
 import 'package:lift_judge/features/live_judge/domain/live_ports.dart';
+import 'package:lift_judge/features/live_judge/domain/set_plan.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/tracked_point.dart';
 import 'package:lift_judge/features/tracking/domain/pose_estimator.dart';
 
@@ -179,6 +178,56 @@ void main() {
     expect(log.lift, CompetitionLift.dip);
     expect(log.calls.map((call) => call.text), <String>['Start!', 'Finish!', 'Good lift!']);
     expect(ref.read(liveJudgeControllerProvider).savedClipId, 'clip-1');
+  });
+
+  test('follows the set plan and keeps it with the VAR', () async {
+    // A dip held 1.5 s at the bottom.
+    final paused = script(<(double, double)>[
+      (0, 0), (1, 0), (2, 1), (3.5, 1), (4.5, 0), (6, 0),
+    ]);
+    PoseFrame? pausedDip(Duration at) {
+      var q = 0.0;
+      for (final (time, value) in paused) {
+        if (time <= at) {
+          q = value;
+        }
+      }
+      return poseAt(at, dipPose(q));
+    }
+
+    final ref = container(pausedDip);
+    final judge = ref.read(liveJudgeControllerProvider.notifier)
+      ..selectLift(CompetitionLift.dip)
+      ..selectMode(JudgingMode.reps)
+      ..setPause(const Duration(seconds: 1))
+      ..setRepTarget(1);
+    await judge.start(camera);
+    await feed(const Duration(milliseconds: 6000));
+    expect(voice.said, <String>['Start!', 'Up!', 'One! Finish!']);
+
+    final state = ref.read(liveJudgeControllerProvider);
+    expect(state.setDone, isTrue);
+    expect(state.lastTempo!.pause.inMilliseconds, greaterThan(1000));
+
+    await judge.stop(camera);
+    await judge.recordingSaved('clip-3');
+    final log = logs.saved['clip-3']!;
+    expect(log.plan.pause, const Duration(seconds: 1));
+    expect(log.plan.reps, 1);
+    expect(log.calls.last.text, 'Finish!');
+    expect(log.calls.firstWhere((call) => call.text == 'One!').tempo, isNotNull);
+  });
+
+  test('a rep target only applies when counting reps', () {
+    const state = LiveJudgeState(
+      plan: SetPlan(reps: 3, pause: Duration(seconds: 2)),
+    );
+    expect(state.effectivePlan.reps, isNull);
+    expect(state.copyWith(mode: JudgingMode.reps).effectivePlan.reps, 3);
+    expect(
+      state.copyWith(lift: CompetitionLift.muscleUp).effectivePlan.hasPause,
+      isFalse,
+    );
   });
 
   test('without the VAR it only watches, and saves nothing', () async {

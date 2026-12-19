@@ -4,6 +4,7 @@ import 'package:lift_judge/features/live_judge/domain/competition_lift.dart';
 import 'package:lift_judge/features/live_judge/domain/judge_call.dart';
 import 'package:lift_judge/features/live_judge/domain/live_plate_tracker.dart';
 import 'package:lift_judge/features/live_judge/domain/live_referee.dart';
+import 'package:lift_judge/features/live_judge/domain/set_plan.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/tracked_point.dart';
 import 'package:lift_judge/features/tracking/domain/pose_estimator.dart';
 
@@ -354,6 +355,184 @@ void main() {
         height: 100,
       );
       expect(next!.y, 0.45);
+    });
+  });
+
+  group('set plan', () {
+    PlateSighting bar(double q) => (x: 0.5, y: 0.40 + 0.15 * q, radius: 0.05);
+    Map<String, P> nobody(double q) => const <String, P>{};
+
+    /// Still for a second, then [reps] reps: down in [down] s, held [hold] s at the
+    /// bottom, up in a second, half a second at the top.
+    List<(Duration, double)> pausedSet({
+      int reps = 1,
+      double down = 1,
+      double hold = 2.5,
+    }) {
+      final keys = <(double, double)>[(0, 0), (1, 0)];
+      var t = 1.0;
+      for (var i = 0; i < reps; i++) {
+        keys
+          ..add((t + down, 1))
+          ..add((t + down + hold, 1))
+          ..add((t + down + hold + 1, 0))
+          ..add((t + down + hold + 1.5, 0));
+        t += down + hold + 1.5;
+      }
+      keys.add((t + 1, 0));
+      return script(keys);
+    }
+
+    test('a 2-second paused bench for 3: press after the pause, rack after the third', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.bench,
+        mode: JudgingMode.reps,
+        plan: const SetPlan(pause: Duration(seconds: 2), reps: 3),
+      );
+      final calls = _play(referee, pausedSet(reps: 3), nobody, plate: bar);
+      expect(_said(calls), <String>[
+        'Start!',
+        'Press!', 'One!',
+        'Press!', 'Two!',
+        'Press!', 'Three!', 'Rack!',
+      ]);
+      expect(referee.phase, RefereePhase.done);
+
+      // The bar reaches the chest at 2.0 s: "Press!" two seconds later, not before.
+      final press = calls[1].at;
+      expect(press, greaterThanOrEqualTo(const Duration(seconds: 4)));
+      expect(press, lessThan(const Duration(milliseconds: 4400)));
+
+      final tempo = calls[2].tempo!;
+      expect(tempo.down.inMilliseconds, closeTo(1000, 250));
+      expect(tempo.pause.inMilliseconds, closeTo(2500, 300));
+      expect(tempo.up.inMilliseconds, closeTo(1000, 300));
+    });
+
+    test('pressing before the command is a no-rep for the pause', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.bench,
+        mode: JudgingMode.reps,
+        plan: const SetPlan(pause: Duration(seconds: 2), reps: 3),
+      );
+      final calls = _play(referee, pausedSet(hold: 1), nobody, plate: bar);
+      expect(_said(calls), <String>['Start!', 'Zero! Pause!']);
+      expect(calls.last.fault, JudgeFault.pause);
+    });
+
+    test('a paused squat attempt: squat, up, rack', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.squat,
+        mode: JudgingMode.attempt,
+        plan: const SetPlan(pause: Duration(seconds: 2)),
+      );
+      expect(
+        _said(_play(referee, pausedSet(), squatPose)),
+        <String>['Squat!', 'Up!', 'Rack!', 'Good lift!'],
+      );
+    });
+
+    test('a pull-up paused over the bar is sent down', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.pullUp,
+        mode: JudgingMode.reps,
+        plan: const SetPlan(pause: Duration(seconds: 1)),
+      );
+      expect(
+        _said(_play(referee, pausedSet(hold: 1.5), hangPose)),
+        <String>['Start!', 'Down!', 'One!'],
+      );
+    });
+
+    test('lowering faster than the tempo is a no-rep', () {
+      SetPlan threeDown() => const SetPlan(lowering: Duration(seconds: 3));
+      final fast = LiveReferee(
+        lift: CompetitionLift.dip,
+        mode: JudgingMode.reps,
+        plan: threeDown(),
+      );
+      final slow = LiveReferee(
+        lift: CompetitionLift.dip,
+        mode: JudgingMode.reps,
+        plan: threeDown(),
+      );
+      expect(
+        _said(_play(fast, pausedSet(down: 1, hold: 0.3), dipPose)),
+        <String>['Start!', 'Zero! Tempo!'],
+      );
+      expect(
+        _said(_play(slow, pausedSet(down: 3, hold: 0.3), dipPose)),
+        <String>['Start!', 'One!'],
+      );
+    });
+
+    test('free reps still report their tempo', () {
+      final referee = LiveReferee(lift: CompetitionLift.dip, mode: JudgingMode.reps);
+      final calls = _play(referee, pausedSet(down: 1.5, hold: 1), dipPose);
+      final tempo = calls.last.tempo!;
+      expect(tempo.down.inMilliseconds, closeTo(1500, 300));
+      expect(tempo.pause.inMilliseconds, closeTo(1000, 300));
+    });
+
+    test('the next set counts from one again', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.dip,
+        mode: JudgingMode.reps,
+        plan: const SetPlan(reps: 1),
+      );
+      final first = pausedSet(hold: 0.3);
+      final calls = _play(referee, first, dipPose);
+      expect(_said(calls), <String>['Start!', 'One!', 'Finish!']);
+      // Off the bars for three seconds, then a second set.
+      var at = first.last.$1;
+      for (var i = 0; i < 30; i++) {
+        at += const Duration(milliseconds: 100);
+        referee.observe(PoseFrame(timestamp: at, joints: const <Joint>[]));
+        referee.observe(poseAt(at, dipPose(0.7)));
+      }
+      final again = <JudgeCall>[
+        for (final (offset, q) in first)
+          ...referee.observe(poseAt(at + offset, dipPose(q))),
+      ];
+      expect(_said(again), <String>['Start!', 'One!', 'Finish!']);
+    });
+
+    test('a muscle-up ignores pause and tempo but keeps the rep target', () {
+      final plan = const SetPlan(
+        pause: Duration(seconds: 2),
+        lowering: Duration(seconds: 3),
+        reps: 2,
+      ).forLift(CompetitionLift.muscleUp);
+      expect(plan.hasPause, isFalse);
+      expect(plan.hasLowering, isFalse);
+      expect(plan.reps, 2);
+    });
+
+    test('plan and tempo survive the VAR', () {
+      final log = JudgeLog(
+        clipId: 'c',
+        lift: CompetitionLift.bench,
+        mode: JudgingMode.reps,
+        recordedAt: DateTime.utc(2026),
+        plan: const SetPlan(pause: Duration(seconds: 2), reps: 3),
+        calls: const <JudgeCall>[
+          JudgeCall(
+            at: Duration(seconds: 5),
+            kind: JudgeCallKind.count,
+            text: 'One!',
+            rep: 1,
+            isGood: true,
+            tempo: RepTempo(
+              down: Duration(milliseconds: 1200),
+              pause: Duration(milliseconds: 2100),
+              up: Duration(milliseconds: 800),
+            ),
+          ),
+        ],
+      );
+      final back = JudgeLog.fromJson(log.toJson());
+      expect(back.plan.summary, '2 s pause · 3 reps');
+      expect(back.calls.single.tempo!.label, '1.2 ↓  2.1 ‖  0.8 ↑');
     });
   });
 
