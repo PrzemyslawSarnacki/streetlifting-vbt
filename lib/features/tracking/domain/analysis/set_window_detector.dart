@@ -143,7 +143,8 @@ class SetWindowDetector {
     // as one would make the app claim work it did not do.
     final removed = clipDuration - (end - start);
     final isEffectivelyWhole =
-        removed.inMilliseconds < TrimmingLimits.edgeSnapTolerance.inMilliseconds;
+        removed.inMilliseconds <
+        TrimmingLimits.edgeSnapTolerance.inMilliseconds;
 
     return SetWindow(
       start: isEffectivelyWhole ? Duration.zero : start,
@@ -161,7 +162,8 @@ class SetWindowDetector {
     for (final segment in segments) {
       if (current.isNotEmpty) {
         final gap =
-            (segment.startTimestamp - current.last.endTimestamp).inMilliseconds /
+            (segment.startTimestamp - current.last.endTimestamp)
+                .inMilliseconds /
             1000;
         if (gap > maximumRepGapSeconds) {
           groups.add(current);
@@ -201,12 +203,15 @@ class SetWindowDetector {
   ///   largest group kept. At either end of it, a "rep" is dropped when it is setup
   ///   rather than lifting: for a lift that starts with the descent (squat, bench, dip),
   ///   a rise with no descent before it in the middle of the footage (stepping onto the
-  ///   dip bars), or travel far from the other reps' (an unrack, a re-rack). A rep
-  ///   filmed while the phone moved is kept: the athlete may steady the phone mid-set.
+  ///   dip bars), travel far from the other reps' (an unrack, a re-rack), or the phone
+  ///   moving at the very start or end of the footage (the athlete setting it down or
+  ///   picking it up). Elsewhere a rep filmed while the phone moved is kept: the athlete
+  ///   may steady the phone mid-set.
   /// * **Waiting at the top.** The window starts at the last moment the bar was still
   ///   at the top before the first descent, however long or fidgety the wait before it,
-  ///   and ends when the last rep reaches lockout. [leadIn] and [leadOut] are kept on
-  ///   either side.
+  ///   and ends when the last rep reaches lockout, or, for a lift that starts at the
+  ///   bottom (deadlift, pull-up), when the bar is back down. [leadIn] and [leadOut]
+  ///   are kept on either side.
   ///
   /// Returns `null` when no rep was found.
   SetWindow? fromScan({
@@ -216,16 +221,23 @@ class SetWindowDetector {
     Duration leadIn = MediaProcessing.setLeadIn,
     Duration leadOut = MediaProcessing.setLeadOut,
   }) {
+    final phoneMoved = scan.cameraMovedReps.toSet();
     final reps = <_ScannedRep>[
-      for (final rep in scan.reps)
+      for (var index = 0; index < scan.reps.length; index++)
         _ScannedRep(
-          start: rep.startOffset,
-          arrival: rep.startOffset + rep.metrics.eccentricDuration,
-          bottom: rep.endOffset - rep.metrics.concentricDuration,
-          end: rep.endOffset,
-          travelMeters: rep.metrics.romMeters,
+          start: scan.reps[index].startOffset,
+          arrival:
+              scan.reps[index].startOffset +
+              scan.reps[index].metrics.eccentricDuration,
+          bottom:
+              scan.reps[index].endOffset -
+              scan.reps[index].metrics.concentricDuration,
+          end: scan.reps[index].endOffset,
+          travelMeters: scan.reps[index].metrics.romMeters,
+          phoneMoved: phoneMoved.contains(index),
         ),
     ]..sort((a, b) => a.start.compareTo(b.start));
+    final scanEnd = clipDuration - origin;
     if (reps.isEmpty || clipDuration <= Duration.zero) {
       return null;
     }
@@ -272,6 +284,15 @@ class SetWindowDetector {
           others.every((other) => other.arrival - other.start >= _noDescent)) {
         return true;
       }
+      // The phone moving right at the start or end of the footage is the athlete
+      // setting it down or reaching for it, and whatever the bar seemed to do then is
+      // the picture moving. Mid-set, a moved phone is kept: it may just be steadied.
+      if (rep.phoneMoved &&
+          (first
+              ? rep.start <= _clipEdgeSlack
+              : scanEnd - rep.end <= _clipEdgeSlack)) {
+        return true;
+      }
       if (others.length >= 2) {
         final travels = <double>[for (final other in others) other.travelMeters]
           ..sort();
@@ -300,7 +321,12 @@ class SetWindowDetector {
     final first = set.first;
     final last = set.last;
     final onset = _descentOnset(scan.motionSeries, first);
-    final lockout = _lockoutReached(scan.motionSeries, last);
+    // A lift that starts at the bottom is finished when the bar is back down: the
+    // deadlift is lowered to the floor, the pull-up returns to a dead hang.
+    final lockout = descentFirst
+        ? _lockoutReached(scan.motionSeries, last)
+        : _returnedToBottom(scan.motionSeries, last) ??
+              _lockoutReached(scan.motionSeries, last);
 
     final start = math.max(0, (origin + onset - leadIn).inMilliseconds);
     final end = math.min(
@@ -320,6 +346,9 @@ class SetWindowDetector {
 
   /// A descent shorter than this is no descent.
   static const Duration _noDescent = Duration(milliseconds: 100);
+
+  /// A rep ending this close to the clip's start or end runs into the footage edge.
+  static const Duration _clipEdgeSlack = Duration(seconds: 1);
 
   /// A rep starting this close to the clip's start may have had its descent cut off.
   static const Duration _clipStartSlack = Duration(milliseconds: 500);
@@ -378,6 +407,41 @@ class SetWindowDetector {
     return rep.end;
   }
 
+  /// When the bar came back down to where [rep] started from, if it did within
+  /// [_maximumReturn] of lockout.
+  static Duration? _returnedToBottom(
+    List<MotionSample> series,
+    _ScannedRep rep,
+  ) {
+    MotionSample? start;
+    for (final sample in series) {
+      if (sample.timestamp >= rep.bottom) {
+        start = sample;
+        break;
+      }
+    }
+    if (start == null) {
+      return null;
+    }
+    final lockout = _lockoutReached(series, rep);
+    final level = start.positionMeters + _band(rep.travelMeters);
+    for (final sample in series) {
+      if (sample.timestamp <= lockout) {
+        continue;
+      }
+      if (sample.timestamp - lockout > _maximumReturn) {
+        return null;
+      }
+      if (sample.positionMeters <= level) {
+        return sample.timestamp;
+      }
+    }
+    return null;
+  }
+
+  /// Longest the bar may take to come back down after the last lockout.
+  static const Duration _maximumReturn = Duration(seconds: 5);
+
   /// Suggests a window from a single known rep range.
   ///
   /// Used when the athlete analyses a clip whose reps were already detected and
@@ -395,7 +459,10 @@ class SetWindowDetector {
       return null;
     }
 
-    final start = (firstStart - leadIn).inMilliseconds.clamp(0, clipDuration.inMilliseconds);
+    final start = (firstStart - leadIn).inMilliseconds.clamp(
+      0,
+      clipDuration.inMilliseconds,
+    );
     final end = (lastEnd + leadOut).inMilliseconds.clamp(
       0,
       clipDuration.inMilliseconds,
@@ -444,6 +511,7 @@ class _ScannedRep {
     required this.bottom,
     required this.end,
     required this.travelMeters,
+    this.phoneMoved = false,
   });
 
   final Duration start;
@@ -451,4 +519,7 @@ class _ScannedRep {
   final Duration bottom;
   final Duration end;
   final double travelMeters;
+
+  /// Whether the phone moved while this rep was filmed.
+  final bool phoneMoved;
 }

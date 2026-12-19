@@ -430,6 +430,7 @@ AnalysisResult _scan(
   List<Rep> reps, {
   List<MotionSample> series = const <MotionSample>[],
   MovementPattern movement = MovementPattern.dip,
+  List<int> phoneMoved = const <int>[],
 }) {
   return AnalysisResult(
     clip: buildVideoClip(duration: const Duration(seconds: 60)),
@@ -452,6 +453,7 @@ AnalysisResult _scan(
     elapsed: Duration.zero,
     backendName: 'test',
     motionSeries: series,
+    cameraMovedReps: phoneMoved,
   );
 }
 
@@ -639,6 +641,82 @@ void _setScanTests() {
 
     test('finds nothing without reps', () {
       expect(find(_scan(const <Rep>[])), isNull);
+    });
+
+    test('ends a deadlift when the bar is back on the floor', () {
+      // One pull at 26 s, held to 28.4 s, lowered by 29.5 s. Then the athlete walks to
+      // the phone and picks it up: the picture moves and the plate seems to rise.
+      double height(double t) {
+        if (t < 26) return -0.6;
+        if (t < 27.5) return -0.6 * (27.5 - t) / 1.5;
+        if (t < 28.4) return 0;
+        if (t < 29.5) return -0.6 * (t - 28.4) / 1.1;
+        if (t < 58) return -0.6;
+        return -0.6 + 0.26 * (t - 58) / 1.8;
+      }
+
+      final scan = _scan(
+        <Rep>[
+          _scanned(
+            0,
+            start: 26,
+            arrival: 26,
+            bottom: 26,
+            end: 27.5,
+            travel: 0.6,
+          ),
+          _scanned(
+            1,
+            start: 28.4,
+            arrival: 57,
+            bottom: 58,
+            end: 59.8,
+            travel: 0.26,
+          ),
+        ],
+        series: _trace(60, height),
+        movement: MovementPattern.deadlift,
+        phoneMoved: const <int>[1],
+      );
+
+      final window = find(scan)!;
+      expect(window.repCount, 1);
+      expect(window.filteredRepCount, 1);
+      expect(window.start, at(26) - lead);
+      expect(
+        window.end.inMilliseconds,
+        inInclusiveRange(
+          (at(29.3) + tail).inMilliseconds,
+          (at(29.6) + tail).inMilliseconds,
+        ),
+      );
+    });
+
+    test('drops the phone being set down at the start of the clip', () {
+      final scan = _scan(
+        <Rep>[
+          _scanned(0, start: 0.2, arrival: 1, bottom: 1, end: 2),
+          _scanned(1, start: 3, arrival: 4, bottom: 4, end: 5.5),
+          _scanned(2, start: 6, arrival: 7, bottom: 7, end: 8.5),
+        ],
+        phoneMoved: const <int>[0],
+      );
+
+      final window = find(scan)!;
+      expect(window.repCount, 2);
+      expect(window.start, at(3) - lead);
+    });
+
+    test('keeps a rep where the phone moved away from the clip edges', () {
+      final scan = _scan(
+        <Rep>[
+          _scanned(0, start: 5, arrival: 6, bottom: 6, end: 7.5),
+          _scanned(1, start: 8, arrival: 9, bottom: 9, end: 10.5),
+        ],
+        phoneMoved: const <int>[0, 1],
+      );
+
+      expect(find(scan)!.repCount, 2);
     });
   });
 }
