@@ -302,7 +302,7 @@ class _RunningPanel extends StatelessWidget {
             value: fraction,
             minHeight: 6,
             backgroundColor: AppColors.surfaceHigh,
-            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.lime),
+            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.accent),
           ),
         ),
         const SizedBox(height: AppSpacing.md),
@@ -988,7 +988,7 @@ class _Stat extends StatelessWidget {
             Text(
               value,
               style: emphasis
-                  ? textTheme.headlineSmall?.copyWith(color: AppColors.lime)
+                  ? textTheme.headlineSmall?.copyWith(color: AppColors.accent)
                   : textTheme.titleLarge,
             ),
             if (unit.isNotEmpty) ...<Widget>[

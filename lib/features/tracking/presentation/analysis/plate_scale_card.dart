@@ -87,7 +87,7 @@ class _PlateScaleCardState extends ConsumerState<PlateScaleCard> {
               Icon(
                 isPlate ? Icons.radio_button_checked_rounded : Icons.straighten_rounded,
                 size: 16,
-                color: isPlate ? AppColors.lime : AppColors.warning,
+                color: isPlate ? AppColors.accent : AppColors.warning,
               ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
@@ -340,7 +340,7 @@ class _PlateRingPainter extends CustomPainter {
     }
 
     final shortEdge = size.width < size.height ? size.width : size.height;
-    final selectedColour = isActive ? AppColors.lime : AppColors.warning;
+    final selectedColour = isActive ? AppColors.accent : AppColors.warning;
 
     for (final candidate in candidates) {
       final isSelected = identical(candidate, selected) || candidate == selected;
@@ -438,7 +438,7 @@ class _CandidateChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: selected
-          ? AppColors.lime.withValues(alpha: 0.18)
+          ? AppColors.accent.withValues(alpha: 0.18)
           : AppColors.surface,
       borderRadius: BorderRadius.circular(AppRadius.pill),
       child: InkWell(
@@ -452,7 +452,7 @@ class _CandidateChip extends StatelessWidget {
           child: Text(
             label,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: selected ? AppColors.lime : AppColors.textSecondary,
+              color: selected ? AppColors.accent : AppColors.textSecondary,
             ),
           ),
         ),
@@ -674,7 +674,7 @@ class _DiameterChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: selected
-          ? AppColors.lime.withValues(alpha: 0.18)
+          ? AppColors.accent.withValues(alpha: 0.18)
           : AppColors.surfaceHigh,
       borderRadius: BorderRadius.circular(AppRadius.pill),
       child: InkWell(
@@ -688,7 +688,7 @@ class _DiameterChip extends StatelessWidget {
           child: Text(
             '$millimetres mm',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: selected ? AppColors.lime : AppColors.textSecondary,
+              color: selected ? AppColors.accent : AppColors.textSecondary,
             ),
           ),
         ),

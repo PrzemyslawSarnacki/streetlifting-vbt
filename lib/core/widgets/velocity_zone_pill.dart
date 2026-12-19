@@ -11,10 +11,10 @@ Color velocityZoneColor(VelocityZone zone) => switch (zone) {
   VelocityZone.speed => AppColors.velocityFast,
   VelocityZone.strengthSpeed => AppColors.velocityModerate,
   VelocityZone.speedStrength => AppColors.velocitySlow,
-  VelocityZone.strength => AppColors.violet,
+  VelocityZone.strength => AppColors.traceMuted,
 };
 
-/// Compact zone badge used in the log and analysis screens.
+/// Compact zone label (a coloured dot and the name) used in the log and analysis screens.
 class VelocityZonePill extends StatelessWidget {
   const VelocityZonePill({super.key, required this.zone});
 
@@ -23,22 +23,17 @@ class VelocityZonePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = velocityZoneColor(zone);
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: 5,
-      ),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
-      child: Text(
-        zone.label,
-        style: Theme.of(
-          context,
-        ).textTheme.labelSmall?.copyWith(color: color, fontSize: 11),
-      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          height: 8,
+          width: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: AppSpacing.xs + 2),
+        Text(zone.label, style: Theme.of(context).textTheme.labelMedium),
+      ],
     );
   }
 }

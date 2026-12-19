@@ -34,8 +34,8 @@ extension SignalChartMetricInfo on SignalChartMetric {
 
   Color get color => switch (this) {
     SignalChartMetric.velocity => AppColors.warning,
-    SignalChartMetric.displacement => AppColors.teal,
-    _ => AppColors.lime,
+    SignalChartMetric.displacement => AppColors.traceAlt,
+    _ => AppColors.trace,
   };
 
   /// The joint this metric plots, or `null` for the tracked-point series.
@@ -242,17 +242,17 @@ class _MetricChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: selected
-              ? AppColors.lime.withValues(alpha: 0.16)
+              ? AppColors.accent.withValues(alpha: 0.16)
               : AppColors.surfaceHigh,
           borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
-            color: selected ? AppColors.lime : AppColors.outlineSoft,
+            color: selected ? AppColors.accent : AppColors.outlineSoft,
           ),
         ),
         child: Text(
           label,
           style: textTheme.labelSmall?.copyWith(
-            color: selected ? AppColors.lime : AppColors.textSecondary,
+            color: selected ? AppColors.accent : AppColors.textSecondary,
           ),
         ),
       ),

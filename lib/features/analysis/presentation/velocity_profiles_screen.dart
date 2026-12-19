@@ -83,7 +83,7 @@ class _ProfileRow extends ConsumerWidget {
       ProfileQuality.high => ('Reliable', AppColors.success),
       ProfileQuality.low => ('Rough estimate', AppColors.warning),
       ProfileQuality.insufficient => readiness?.isReady ?? false
-          ? ('Ready to build', AppColors.lime)
+          ? ('Ready to build', AppColors.accent)
           : ('Needs more sets', AppColors.textMuted),
     };
 

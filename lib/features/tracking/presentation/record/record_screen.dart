@@ -303,7 +303,7 @@ class _RoundIconButton extends StatelessWidget {
             child: Icon(
               icon,
               size: 21,
-              color: isActive ? AppColors.lime : AppColors.textPrimary,
+              color: isActive ? AppColors.accent : AppColors.textPrimary,
             ),
           ),
         ),
@@ -320,7 +320,7 @@ class _QualityChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isAnalysisGrade ? AppColors.teal : AppColors.warning;
+    final color = isAnalysisGrade ? AppColors.traceAlt : AppColors.warning;
 
     return Container(
       padding: const EdgeInsets.symmetric(

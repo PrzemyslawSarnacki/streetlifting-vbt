@@ -49,23 +49,17 @@ class SettingsScreen extends ConsumerWidget {
               imperial: value.isImperial,
               onEdit: () => _editProfile(context, ref, profile, value),
             ),
-            const SizedBox(height: AppSpacing.xl),
-            const SectionHeader(title: 'Preferences'),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: AppSpacing.xxl),
             _PreferencesCard(settings: value, ref: ref),
-            const SizedBox(height: AppSpacing.xl),
-            const SectionHeader(title: 'Tracking engine'),
-            const SizedBox(height: AppSpacing.md),
-            _EngineCard(settings: value),
-            const SizedBox(height: AppSpacing.xl),
+            const SizedBox(height: AppSpacing.xxl),
             const SectionHeader(title: 'Data'),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: AppSpacing.sm),
             _StorageCard(
               backendName: ref.watch(localDatabaseProvider).backendName,
               onErase: () => _erase(context, ref),
             ),
-            const SizedBox(height: AppSpacing.xl),
-            const _AboutCard(),
+            const SizedBox(height: AppSpacing.xxl),
+            _AboutCard(settings: value),
           ],
         ),
       ),
@@ -88,7 +82,6 @@ class SettingsScreen extends ConsumerWidget {
     final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppColors.surfaceHigh,
         title: const Text('Erase local data?'),
         content: const Text(
           'This deletes every logged set, your profile and all settings from '
@@ -133,26 +126,27 @@ Future<void> _editProfile(
     builder: (sheetContext) => ProfileEditSheet(
       profile: current,
       weightUnit: settings.weightUnit,
-      onSave: ({
-        required displayName,
-        required heightCm,
-        required bodyweightKg,
-        required experience,
-      }) async {
-        try {
-          await ref
-              .read(settingsControllerProvider)
-              .updateProfile(
-                displayName: displayName,
-                heightCm: heightCm,
-                bodyweightKg: bodyweightKg,
-                experience: experience,
-              );
-          return true;
-        } on Object {
-          return false;
-        }
-      },
+      onSave:
+          ({
+            required displayName,
+            required heightCm,
+            required bodyweightKg,
+            required experience,
+          }) async {
+            try {
+              await ref
+                  .read(settingsControllerProvider)
+                  .updateProfile(
+                    displayName: displayName,
+                    heightCm: heightCm,
+                    bodyweightKg: bodyweightKg,
+                    experience: experience,
+                  );
+              return true;
+            } on Object {
+              return false;
+            }
+          },
     ),
   );
 }
@@ -172,7 +166,6 @@ class _ProfileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final name = profile?.displayName ?? AppConstants.defaultAthleteName;
-    final initial = name.trim().isEmpty ? 'A' : name.trim()[0].toUpperCase();
     final details = <String>[
       profile?.experience.label ?? 'Intermediate',
       if (profile?.bodyweightKg != null)
@@ -186,31 +179,9 @@ class _ProfileCard extends StatelessWidget {
     ].join(' · ');
 
     return AppCard(
-      backgroundColor: AppColors.surfaceHigh,
       onTap: onEdit,
       child: Row(
         children: <Widget>[
-          Container(
-            height: 54,
-            width: 54,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: <Color>[AppColors.lime, AppColors.teal],
-              ),
-            ),
-            child: Text(
-              initial,
-              style: textTheme.headlineSmall?.copyWith(
-                color: AppColors.ink,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -221,11 +192,8 @@ class _ProfileCard extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(
-            Icons.edit_outlined,
-            size: 18,
-            color: AppColors.textMuted,
-          ),
+          const SizedBox(width: AppSpacing.sm),
+          const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
         ],
       ),
     );
@@ -242,98 +210,83 @@ class _PreferencesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = ref.read(settingsControllerProvider);
 
-    return AppCard(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.lg,
-        vertical: AppSpacing.md,
-      ),
-      child: Column(
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Weight unit',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const SectionHeader(title: 'Preferences'),
+        const SizedBox(height: AppSpacing.sm),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                'Weight unit',
+                style: Theme.of(context).textTheme.bodyLarge,
               ),
-              for (final unit in MeasurementUnit.values)
-                Padding(
-                  padding: const EdgeInsets.only(left: AppSpacing.sm),
-                  child: ChoiceChip(
-                    label: Text(unit.shortLabel.toUpperCase()),
-                    selected: settings.weightUnit == unit,
-                    showCheckmark: false,
-                    backgroundColor: AppColors.surfaceHigh,
-                    selectedColor: AppColors.lime.withValues(alpha: 0.18),
-                    side: BorderSide(
-                      color: settings.weightUnit == unit
-                          ? AppColors.lime
-                          : AppColors.outlineSoft,
-                    ),
-                    shape: const StadiumBorder(),
-                    labelStyle: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: settings.weightUnit == unit
-                          ? AppColors.lime
-                          : AppColors.textSecondary,
-                    ),
-                    onSelected: (_) => controller.setWeightUnit(unit),
+            ),
+            SegmentedButton<MeasurementUnit>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: <ButtonSegment<MeasurementUnit>>[
+                for (final unit in MeasurementUnit.values)
+                  ButtonSegment<MeasurementUnit>(
+                    value: unit,
+                    label: Text(unit.shortLabel),
                   ),
-                ),
-            ],
-          ),
-          const Divider(height: AppSpacing.xl),
-          SwitchListTile.adaptive(
-            value: settings.hapticsEnabled,
-            onChanged: controller.setHaptics,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Haptics'),
-            subtitle: const Text('Vibrate when a rep is detected'),
-          ),
-          const Divider(height: AppSpacing.md),
-          SwitchListTile.adaptive(
-            value: settings.autoTrimVideo,
-            onChanged: controller.setAutoTrim,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-trim video'),
-            subtitle: const Text(
-              'Trims each clip to the set before the analysis, cutting camera '
-              'setup and getting ready. You can save the trimmed video or undo the '
-              'cut first. "Find set" on the player does the same without analysing.',
+              ],
+              selected: <MeasurementUnit>{settings.weightUnit},
+              onSelectionChanged: (selection) =>
+                  controller.setWeightUnit(selection.first),
             ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SwitchListTile.adaptive(
+          value: settings.hapticsEnabled,
+          onChanged: controller.setHaptics,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Haptics'),
+          subtitle: const Text('Vibrate when a rep is counted'),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        SwitchListTile.adaptive(
+          value: settings.autoTrimVideo,
+          onChanged: controller.setAutoTrim,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Auto-trim video'),
+          subtitle: const Text(
+            'Cut camera setup and waiting from each clip before it is analysed.',
           ),
-          const Divider(height: AppSpacing.md),
-          _DipStandardTile(
-            value: settings.dipDepthStandard,
-            onChanged: controller.setDipDepthStandard,
+        ),
+        const SizedBox(height: AppSpacing.xxl),
+        const SectionHeader(title: 'Judging'),
+        const SizedBox(height: AppSpacing.sm),
+        _DipStandardTile(
+          value: settings.dipDepthStandard,
+          onChanged: controller.setDipDepthStandard,
+        ),
+        const SizedBox(height: AppSpacing.xxl),
+        const SectionHeader(title: 'Effort'),
+        const SizedBox(height: AppSpacing.sm),
+        SwitchListTile.adaptive(
+          value: settings.rpeEstimationEnabled,
+          onChanged: controller.setRpeEstimation,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Estimate RPE from velocity'),
+          subtitle: const Text(
+            'From your load-velocity profile and velocity loss. Off: you rate '
+            'every set.',
           ),
-          const Divider(height: AppSpacing.md),
-          SwitchListTile.adaptive(
-            value: settings.rpeEstimationEnabled,
-            onChanged: controller.setRpeEstimation,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Estimate RPE from velocity'),
-            subtitle: const Text(
-              'Uses your load-velocity profile and velocity loss. Turn off to '
-              'rate every set yourself.',
-            ),
-          ),
-          const Divider(height: AppSpacing.md),
-          SwitchListTile.adaptive(
-            value: settings.showRepsInReserve,
-            onChanged: settings.rpeEstimationEnabled
-                ? controller.setShowRepsInReserve
-                : null,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Show reps in reserve'),
-            subtitle: const Text(
-              'Displays how many reps you likely had left next to RPE',
-            ),
-          ),
-        ],
-      ),
+        ),
+        SwitchListTile.adaptive(
+          value: settings.showRepsInReserve,
+          onChanged: settings.rpeEstimationEnabled
+              ? controller.setShowRepsInReserve
+              : null,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Show reps in reserve'),
+          subtitle: const Text('How many reps you likely had left'),
+        ),
+      ],
     );
   }
 }
@@ -356,15 +309,8 @@ class _DipStandardTile extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          child: Text('Dip depth standard', style: textTheme.titleSmall),
-        ),
-        Text(
-          'How deep a dip must go to count as a valid rep.',
-          style: textTheme.labelSmall,
-        ),
-        const SizedBox(height: AppSpacing.sm),
+        Text('Dip depth', style: textTheme.bodyLarge),
+        const SizedBox(height: AppSpacing.xxs),
         for (final standard in DipDepthStandard.values)
           RadioListTile<DipDepthStandard>(
             value: standard,
@@ -379,63 +325,8 @@ class _DipStandardTile extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             dense: true,
             title: Text(standard.label, style: textTheme.bodyMedium),
-            subtitle: Text(standard.description, style: textTheme.labelSmall),
+            subtitle: Text(standard.description, style: textTheme.bodySmall),
           ),
-      ],
-    );
-  }
-}
-
-class _EngineCard extends StatelessWidget {
-  const _EngineCard({required this.settings});
-
-  final AppSettings settings;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      child: Column(
-        children: <Widget>[
-          _SettingRow(label: 'Pose engine', value: settings.poseEngine.label),
-          const Divider(height: AppSpacing.lg),
-          _SettingRow(
-            label: 'Capture rate',
-            value: '${settings.effectiveFrameRate} fps target',
-          ),
-          const Divider(height: AppSpacing.lg),
-          _SettingRow(
-            label: 'Processing',
-            value: 'On device · no uploads',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Expanded(child: Text(label, style: textTheme.bodyMedium)),
-        const SizedBox(width: AppSpacing.md),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: textTheme.titleSmall?.copyWith(
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -451,75 +342,40 @@ class _StorageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _SettingRow(label: 'Local database', value: backendName),
-          const SizedBox(height: AppSpacing.lg),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: onErase,
-              icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.danger,
-                side: BorderSide(
-                  color: AppColors.danger.withValues(alpha: 0.45),
-                ),
-                minimumSize: const Size.fromHeight(48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                ),
-              ),
-              label: const Text('Erase local data'),
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          'Videos and measurements stay on this phone.',
+          style: textTheme.bodySmall,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        TextButton(
+          onPressed: onErase,
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.danger,
+            padding: EdgeInsets.zero,
+            alignment: Alignment.centerLeft,
           ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            'Videos and metrics never leave this phone. Erasing is permanent.',
-            style: textTheme.labelSmall,
-          ),
-        ],
-      ),
+          child: const Text('Erase all data on this device'),
+        ),
+      ],
     );
   }
 }
 
 class _AboutCard extends StatelessWidget {
-  const _AboutCard();
+  const _AboutCard({required this.settings});
+
+  final AppSettings settings;
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              const Icon(
-                Icons.fitness_center_rounded,
-                size: 18,
-                color: AppColors.lime,
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                '${AppConstants.appName} ${AppConstants.version}',
-                style: textTheme.titleSmall,
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            'Velocity-Based Training for streetlifting and powerlifting. '
-            'MediaPipe pose estimation and a custom plate detector run entirely '
-            'on device.',
-            style: textTheme.bodySmall,
-          ),
-        ],
-      ),
+    return Text(
+      '${AppConstants.appName} ${AppConstants.version}\n'
+      '${settings.poseEngine.label} · ${settings.effectiveFrameRate} fps · '
+      'on device',
+      style: Theme.of(context).textTheme.bodySmall,
     );
   }
 }

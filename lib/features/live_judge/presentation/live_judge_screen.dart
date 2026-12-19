@@ -15,6 +15,7 @@ import '../application/capture_live_camera.dart';
 import '../application/live_judge_controller.dart';
 import '../domain/competition_lift.dart';
 import '../domain/judge_call.dart';
+import '../domain/set_plan.dart';
 
 /// The live referee: the camera watches the lift and the phone calls it out loud.
 ///
@@ -35,7 +36,9 @@ class _LiveJudgeScreenState extends ConsumerState<LiveJudgeScreen> {
       if (!mounted) {
         return;
       }
-      ref.read(cameraCaptureControllerProvider.notifier).initialiseForLiveJudging();
+      ref
+          .read(cameraCaptureControllerProvider.notifier)
+          .initialiseForLiveJudging();
     });
     // Nobody touches the phone during a set: it must not lock itself.
     WakelockPlus.enable().ignore();
@@ -54,16 +57,23 @@ class _LiveJudgeScreenState extends ConsumerState<LiveJudgeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<CaptureStatus>(cameraCaptureControllerProvider, (previous, next) {
+    ref.listen<CaptureStatus>(cameraCaptureControllerProvider, (
+      previous,
+      next,
+    ) {
       if (next is CaptureSaved) {
         ref.read(cameraCaptureControllerProvider.notifier).acknowledgeSaved();
-        ref.read(liveJudgeControllerProvider.notifier).recordingSaved(next.clip.id);
+        ref
+            .read(liveJudgeControllerProvider.notifier)
+            .recordingSaved(next.clip.id);
       }
     });
 
     final status = ref.watch(cameraCaptureControllerProvider);
     final judge = ref.watch(liveJudgeControllerProvider);
-    final controller = ref.read(cameraCaptureControllerProvider.notifier).camera;
+    final controller = ref
+        .read(cameraCaptureControllerProvider.notifier)
+        .camera;
     final ready = status is CaptureReady || status is CaptureRecording;
 
     return PopScope(
@@ -82,8 +92,22 @@ class _LiveJudgeScreenState extends ConsumerState<LiveJudgeScreen> {
               child: Column(
                 children: <Widget>[
                   _TopBar(judge: judge, onClose: () => context.pop()),
-                  if (!judge.isJudging) _Setup(judge: judge),
-                  Expanded(child: Center(child: _CallBanner(call: judge.lastCall))),
+                  if (judge.isJudging)
+                    Expanded(
+                      child: Center(child: _CallBanner(call: judge.lastCall)),
+                    )
+                  else
+                    // The setup sits low, over the bottom of the picture, so
+                    // the top stays clear for framing the lifter.
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                          child: _Setup(judge: judge),
+                        ),
+                      ),
+                    ),
                   _Footer(
                     status: status,
                     judge: judge,
@@ -183,7 +207,9 @@ class _TopBar extends ConsumerWidget {
           IconButton(
             onPressed: () => notifier.setVoice(!judge.voiceOn),
             icon: Icon(
-              judge.voiceOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              judge.voiceOn
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_rounded,
               color: Colors.white,
             ),
             tooltip: judge.voiceOn ? 'Mute the referee' : 'Unmute the referee',
@@ -203,7 +229,10 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 2),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: 2,
+      ),
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(6),
@@ -230,14 +259,23 @@ class _Setup extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(liveJudgeControllerProvider.notifier);
     final textTheme = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
+          _ChoiceRow(
+            label: 'Lift',
             children: <Widget>[
               for (final lift in CompetitionLift.values)
                 ChoiceChip(
@@ -247,37 +285,54 @@ class _Setup extends ConsumerWidget {
                 ),
             ],
           ),
-          const SizedBox(height: AppSpacing.sm),
-          Row(
+          _ChoiceRow(
+            label: 'Judge',
+            hint: switch (judge.mode) {
+              JudgingMode.attempt => 'one rep with the full commands',
+              JudgingMode.reps => 'a set, counting each rep',
+            },
             children: <Widget>[
               SegmentedButton<JudgingMode>(
                 segments: <ButtonSegment<JudgingMode>>[
                   for (final mode in JudgingMode.values)
-                    ButtonSegment<JudgingMode>(value: mode, label: Text(mode.label)),
+                    ButtonSegment<JudgingMode>(
+                      value: mode,
+                      label: Text(switch (mode) {
+                        JudgingMode.attempt => 'Attempt',
+                        JudgingMode.reps => 'Reps',
+                      }),
+                    ),
                 ],
                 selected: <JudgingMode>{judge.mode},
                 onSelectionChanged: (selection) =>
                     notifier.selectMode(selection.first),
                 showSelectedIcon: false,
               ),
-              const Spacer(),
-              const Text('VAR', style: TextStyle(color: Colors.white)),
-              Switch(
-                value: judge.saveVar,
-                onChanged: notifier.setSaveVar,
-              ),
             ],
           ),
-          const SizedBox(height: AppSpacing.xs),
+          _PlanPicker(judge: judge),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('Record VAR', style: textTheme.bodyMedium),
+                    Text(
+                      'Saves the video with the calls',
+                      style: textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Switch(value: judge.saveVar, onChanged: notifier.setSaveVar),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
           Text(
             '${judge.lift.filmingTip} ${judge.lift.rulebook}',
-            style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+            style: textTheme.bodySmall,
           ),
-          if (judge.saveVar)
-            Text(
-              'The set is recorded with the calls, to review on the clip.',
-              style: textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
-            ),
         ],
       ),
     );
@@ -310,7 +365,7 @@ class _CallBanner extends StatelessWidget {
         style: TextStyle(
           color: color,
           fontSize: 52,
-          fontWeight: FontWeight.w900,
+          fontWeight: FontWeight.w800,
           height: 1.05,
           shadows: const <Shadow>[Shadow(blurRadius: 12)],
         ),
@@ -352,22 +407,39 @@ class _Footer extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: AppSpacing.xs),
+            if (judge.lastTempo case final tempo?)
+              Text(
+                'Last rep  ${tempo.label}',
+                style: textTheme.titleSmall?.copyWith(color: Colors.white),
+              ),
             Text(
               <String>[
-                if (judge.mode == JudgingMode.reps) 'Count ${judge.count}',
+                if (judge.mode == JudgingMode.reps)
+                  switch (judge.effectivePlan.reps) {
+                    final target? => 'Rep ${judge.count} of $target',
+                    null => 'Count ${judge.count}',
+                  },
+                if (judge.effectivePlan.hasPause ||
+                    judge.effectivePlan.hasLowering)
+                  judge.effectivePlan.copyWith(clearReps: true).summary,
                 '${judge.goodReps} good · ${judge.noReps} no',
                 '${judge.framesPerSecond.round()} fps',
                 if (judge.lift.isBarbell)
                   judge.seesPlate ? 'plate tracked' : 'no plate',
               ].join('   '),
-              style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+              style: textTheme.bodySmall?.copyWith(
+                color: AppColors.textSecondary,
+              ),
             ),
             const SizedBox(height: AppSpacing.md),
           ],
           if (judge.error case final error?)
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: Text(error, style: white?.copyWith(color: AppColors.danger)),
+              child: Text(
+                error,
+                style: white?.copyWith(color: AppColors.danger),
+              ),
             ),
           ...switch (status) {
             CaptureFailed() => <Widget>[
@@ -380,9 +452,8 @@ class _Footer extends StatelessWidget {
               const SizedBox(height: AppSpacing.sm),
               Text('Saving the VAR…', style: white),
             ],
-            CaptureInitialising() || CaptureSaved() => <Widget>[
-              const CircularProgressIndicator(),
-            ],
+            CaptureInitialising() ||
+            CaptureSaved() => <Widget>[const CircularProgressIndicator()],
             _ => <Widget>[
               if (judge.isJudging)
                 AppButton(
@@ -395,20 +466,144 @@ class _Footer extends StatelessWidget {
                 if (onOpenVar != null) ...<Widget>[
                   AppButton(
                     label: 'Open the VAR',
-                    icon: Icons.slow_motion_video_rounded,
                     tone: AppButtonTone.outline,
                     onPressed: onOpenVar,
                   ),
                   const SizedBox(height: AppSpacing.sm),
                 ],
-                AppButton(
-                  label: 'Start judging',
-                  icon: Icons.sports_rounded,
-                  onPressed: onStart,
-                ),
+                AppButton(label: 'Start judging', onPressed: onStart),
               ],
             ],
           },
+        ],
+      ),
+    );
+  }
+}
+
+/// Pause, lowering tempo and rep target for the set.
+class _PlanPicker extends ConsumerWidget {
+  const _PlanPicker({required this.judge});
+
+  final LiveJudgeState judge;
+
+  static const List<int> _pauses = <int>[0, 1, 2, 3];
+  static const List<int> _lowerings = <int>[0, 2, 3, 4];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(liveJudgeControllerProvider.notifier);
+    final plan = judge.plan;
+    final tempo = SetPlan.supportsTempo(judge.lift);
+    final turn = judge.lift.startsAtTop ? 'bottom' : 'top';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (tempo) ...<Widget>[
+          _ChoiceRow(
+            label: 'Pause',
+            hint: 'held at the $turn, then "${judge.lift.pauseCommand}"',
+            children: <Widget>[
+              for (final seconds in _pauses)
+                ChoiceChip(
+                  label: Text(seconds == 0 ? 'None' : '$seconds s'),
+                  selected: plan.pause.inSeconds == seconds,
+                  onSelected: (_) =>
+                      notifier.setPause(Duration(seconds: seconds)),
+                ),
+            ],
+          ),
+          _ChoiceRow(
+            label: 'Lowering',
+            hint: 'at least',
+            children: <Widget>[
+              for (final seconds in _lowerings)
+                ChoiceChip(
+                  label: Text(seconds == 0 ? 'Free' : '$seconds s'),
+                  selected: plan.lowering.inSeconds == seconds,
+                  onSelected: (_) =>
+                      notifier.setLowering(Duration(seconds: seconds)),
+                ),
+            ],
+          ),
+        ],
+        if (judge.mode == JudgingMode.reps)
+          _ChoiceRow(
+            label: 'Reps',
+            hint: plan.reps == null
+                ? 'counted until you stop'
+                : 'then "${judge.lift.endCommand}"',
+            children: <Widget>[
+              ChoiceChip(
+                label: const Text('Open'),
+                selected: plan.reps == null,
+                onSelected: (_) => notifier.setRepTarget(null),
+              ),
+              IconButton.outlined(
+                onPressed: () => notifier.setRepTarget(
+                  plan.reps == null ? 3 : plan.reps! - 1,
+                ),
+                icon: const Icon(Icons.remove_rounded),
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Fewer reps',
+              ),
+              SizedBox(
+                width: 28,
+                child: Text(
+                  '${plan.reps ?? '–'}',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              IconButton.outlined(
+                onPressed: () => notifier.setRepTarget(
+                  plan.reps == null ? 3 : plan.reps! + 1,
+                ),
+                icon: const Icon(Icons.add_rounded),
+                visualDensity: VisualDensity.compact,
+                tooltip: 'More reps',
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _ChoiceRow extends StatelessWidget {
+  const _ChoiceRow({required this.label, this.hint, required this.children});
+
+  final String label;
+  final String? hint;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text.rich(
+            TextSpan(
+              children: <InlineSpan>[
+                TextSpan(
+                  text: label,
+                  style: textTheme.labelLarge?.copyWith(fontSize: 14),
+                ),
+                if (hint != null)
+                  TextSpan(text: '  $hint', style: textTheme.bodySmall),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs + 2),
+          Wrap(
+            spacing: AppSpacing.xs + 2,
+            runSpacing: AppSpacing.xs + 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: children,
+          ),
         ],
       ),
     );

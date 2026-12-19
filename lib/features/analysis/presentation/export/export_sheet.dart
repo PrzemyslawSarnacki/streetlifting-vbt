@@ -302,7 +302,7 @@ class _ExportTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Icon(icon, size: 20, color: enabled ? AppColors.lime : colour),
+            Icon(icon, size: 20, color: enabled ? AppColors.accent : colour),
             const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Column(

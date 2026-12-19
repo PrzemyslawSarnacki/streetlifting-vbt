@@ -162,7 +162,7 @@ class _PosePainter extends CustomPainter {
       shoulderMid,
       hipMid,
       _bonePaint(
-        color: AppColors.lime,
+        color: AppColors.trace,
         width: PoseOverlayStyle.boneStrokeWidth * scale,
         alpha: 0.85,
       ),
@@ -189,7 +189,7 @@ class _PosePainter extends CustomPainter {
     for (final (hip, knee, ankle, heel, toe) in chains) {
       final isLeft = hip.startsWith('left');
       final paint = _bonePaint(
-        color: isLeft ? AppColors.lime : AppColors.teal,
+        color: isLeft ? AppColors.trace : AppColors.traceAlt,
         width: PoseOverlayStyle.boneStrokeWidth * scale,
         alpha: 0.8,
       );
@@ -210,7 +210,7 @@ class _PosePainter extends CustomPainter {
     final dominant = dominantLeft ? _leftArm : _rightArm;
     if (dominant.every(projection.has)) {
       final paint = _bonePaint(
-        color: AppColors.lime,
+        color: AppColors.trace,
         width: PoseOverlayStyle.boneStrokeWidth *
             scale *
             PoseOverlayStyle.armStrokeBoost,
@@ -225,7 +225,7 @@ class _PosePainter extends CustomPainter {
     final other = dominantLeft ? _rightArm : _leftArm;
     if (other.every(projection.has)) {
       final paint = _bonePaint(
-        color: AppColors.teal,
+        color: AppColors.traceAlt,
         width: PoseOverlayStyle.boneStrokeWidth * scale,
         alpha: 0.7,
       );

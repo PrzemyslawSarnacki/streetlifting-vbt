@@ -88,7 +88,7 @@ class _GuidelinePainter extends CustomPainter {
       ..strokeWidth = 1.2;
 
     final accentPaint = Paint()
-      ..color = AppColors.lime.withValues(alpha: 0.85 * opacity)
+      ..color = AppColors.trace.withValues(alpha: 0.85 * opacity)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2
       ..strokeCap = StrokeCap.round;

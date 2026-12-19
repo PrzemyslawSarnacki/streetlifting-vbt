@@ -6,7 +6,8 @@ import '../../../application/recent_sets_provider.dart';
 import '../../../core/routing/app_routes.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/app_button.dart';
-import '../../../core/widgets/app_card.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_error_view.dart';
 import '../../../core/widgets/lift_app_bar.dart';
@@ -36,16 +37,15 @@ class AnalysisScreen extends ConsumerWidget {
         ),
         data: (items) => items.isEmpty
             ? AppEmptyState(
-                icon: Icons.insights_rounded,
-                title: 'No reps to analyse yet',
+                icon: Icons.show_chart_outlined,
+                title: 'Nothing to analyse yet',
                 message:
-                    'Track your first set and this screen will break down '
-                    'velocity, range of motion, depth and effort.',
+                    'Record or import a set and its velocity, range of motion, '
+                    'depth and effort show up here.',
                 action: AppButton(
-                  label: 'Open tracker',
-                  icon: Icons.videocam_rounded,
+                  label: 'Record a set',
                   expand: false,
-                  onPressed: () => context.go(AppRoutes.tracking),
+                  onPressed: () => context.push(AppRoutes.record),
                 ),
               )
             : _AnalysisBody(sets: items),
@@ -64,97 +64,73 @@ class _AnalysisBody extends ConsumerWidget {
     final latest = sets.first;
     final others = sets.skip(1).take(_recentLimit).toList(growable: false);
 
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            AppSpacing.md,
-            AppSpacing.screenPadding,
-            0,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const SectionHeader(
-                title: 'Latest set',
-                subtitle: 'Aggregated across every rep in the set.',
-              ),
-              const SizedBox(height: AppSpacing.md),
-            ],
-          ),
-        ),
-        // The detail view supplies its own padding, so it is embedded directly to
-        // avoid double-insetting the whole breakdown.
-        SetAnalysisView(liftSet: latest),
+    final textTheme = Theme.of(context).textTheme;
+
+    // One scrolling list: the breakdown takes the rest of the session as its
+    // trailing content, rather than being nested inside another list.
+    return SetAnalysisView(
+      liftSet: latest,
+      leading: <Widget>[
+        Text('Latest set', style: textTheme.labelMedium),
+        const SizedBox(height: AppSpacing.xs),
+      ],
+      trailing: <Widget>[
+        const SizedBox(height: AppSpacing.xxl),
         if (others.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppSpacing.sm),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.screenPadding,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const SectionHeader(title: 'Earlier today'),
-                const SizedBox(height: AppSpacing.md),
-                for (final set in others) ...<Widget>[
-                  AppCard(
-                    onTap: () =>
-                        context.push(AppRoutes.setDetailPath(set.id)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.lg,
-                      vertical: AppSpacing.md,
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                set.exerciseName,
-                                style: Theme.of(context).textTheme.titleSmall,
-                              ),
-                              const SizedBox(height: AppSpacing.xxs),
-                              Text(
-                                '${set.repCount} reps · '
-                                '${set.weightKg.toStringAsFixed(1)} kg',
-                                style: Theme.of(
-                                  context,
-                                ).textTheme.labelSmall,
-                              ),
-                            ],
+          const SectionHeader(title: 'Earlier sets'),
+          const SizedBox(height: AppSpacing.xs),
+          for (final set in others)
+            InkWell(
+              onTap: () => context.push(AppRoutes.setDetailPath(set.id)),
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(set.exerciseName, style: textTheme.titleSmall),
+                          const SizedBox(height: AppSpacing.xxs),
+                          Text(
+                            '${set.weightKg.toStringAsFixed(1)} kg × '
+                            '${set.repCount} · '
+                            '${Formatters.dateTime(set.performedAt)}',
+                            style: textTheme.bodySmall,
                           ),
-                        ),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                ],
-                const SizedBox(height: AppSpacing.md),
-                AppButton(
-                  label: 'See all sets',
-                  icon: Icons.list_alt_rounded,
-                  tone: AppButtonTone.outline,
-                  onPressed: () => context.go(AppRoutes.log),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.textMuted,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: AppSpacing.lg),
-                AppButton(
-                  label: 'Velocity profiles',
-                  icon: Icons.show_chart_rounded,
-                  tone: AppButtonTone.ghost,
-                  onPressed: () => context.push(AppRoutes.velocityProfiles),
-                ),
-              ],
+              ),
             ),
-          ),
+          const SizedBox(height: AppSpacing.md),
         ],
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: AppButton(
+                label: 'All sets',
+                tone: AppButtonTone.outline,
+                onPressed: () => context.go(AppRoutes.log),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: AppButton(
+                label: 'Velocity profiles',
+                tone: AppButtonTone.outline,
+                onPressed: () => context.push(AppRoutes.velocityProfiles),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

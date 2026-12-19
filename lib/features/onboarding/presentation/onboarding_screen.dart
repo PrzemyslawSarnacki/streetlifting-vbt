@@ -153,22 +153,6 @@ class _Header extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Container(
-            height: 34,
-            width: 34,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              gradient: const LinearGradient(
-                colors: <Color>[AppColors.lime, AppColors.teal],
-              ),
-            ),
-            child: const Icon(
-              Icons.fitness_center_rounded,
-              size: 19,
-              color: AppColors.ink,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
           Text('LiftJudge', style: Theme.of(context).textTheme.titleMedium),
           const Spacer(),
           if (onSkip != null)
@@ -212,10 +196,10 @@ class _Footer extends StatelessWidget {
               return AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 margin: const EdgeInsets.symmetric(horizontal: 3),
-                height: 6,
-                width: isActive ? 26 : 8,
+                height: 4,
+                width: isActive ? 20 : 4,
                 decoration: BoxDecoration(
-                  color: isActive ? AppColors.lime : AppColors.outline,
+                  color: isActive ? AppColors.accent : AppColors.outline,
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                 ),
               );
@@ -224,14 +208,13 @@ class _Footer extends StatelessWidget {
           const SizedBox(height: AppSpacing.xl),
           AppButton(
             label: isLastPage ? 'Start training' : 'Continue',
-            icon: isLastPage ? Icons.bolt_rounded : Icons.arrow_forward_rounded,
             isLoading: isSubmitting,
             onPressed: isSubmitting ? null : onNext,
           ),
           const SizedBox(height: AppSpacing.md),
           Text(
             'You can change all of this later in Settings.',
-            style: Theme.of(context).textTheme.labelSmall,
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),
@@ -254,7 +237,7 @@ class _IntroPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text('Judge every rep,\nnot just the bar.', style: textTheme.displaySmall),
+          Text('Judge every rep,\nnot just the bar.', style: textTheme.headlineLarge),
           const SizedBox(height: AppSpacing.md),
           Text(
             'LiftJudge measures velocity, range of motion and depth from your '
@@ -263,44 +246,25 @@ class _IntroPage extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xxl),
           const _FeatureRow(
-            icon: Icons.speed_rounded,
-            title: 'Mean & peak velocity',
-            body: 'Concentric speed per rep, computed on device.',
+            title: 'Velocity',
+            body: 'Mean and peak speed of every rep.',
           ),
           const _FeatureRow(
-            icon: Icons.vertical_align_center_rounded,
-            title: 'Depth verdicts',
-            body: 'Squat below parallel, bar to chest, chin over bar.',
+            title: 'Depth',
+            body: 'Squat below parallel, dip below the elbow, chin over the bar.',
           ),
           const _FeatureRow(
-            icon: Icons.trending_down_rounded,
-            title: 'Velocity loss & RPE',
-            body: 'Know when fatigue turns a power set into a grind.',
+            title: 'Live referee',
+            body: 'Competition commands, called out loud while you lift.',
+          ),
+          const _FeatureRow(
+            title: 'Effort',
+            body: 'Velocity loss and RPE, set by set.',
           ),
           const SizedBox(height: AppSpacing.lg),
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              border: Border.all(color: AppColors.outlineSoft),
-            ),
-            child: Row(
-              children: <Widget>[
-                const Icon(
-                  Icons.lock_outline_rounded,
-                  size: 18,
-                  color: AppColors.teal,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'Your videos never leave this phone.',
-                    style: textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
+          Text(
+            'Your videos never leave this phone.',
+            style: textTheme.bodySmall,
           ),
         ],
       ),
@@ -309,13 +273,8 @@ class _IntroPage extends StatelessWidget {
 }
 
 class _FeatureRow extends StatelessWidget {
-  const _FeatureRow({
-    required this.icon,
-    required this.title,
-    required this.body,
-  });
+  const _FeatureRow({required this.title, required this.body});
 
-  final IconData icon;
   final String title;
   final String body;
 
@@ -323,32 +282,18 @@ class _FeatureRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-      child: Row(
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.outlineSoft)),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Container(
-            height: 40,
-            width: 40,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceHigh,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-              border: Border.all(color: AppColors.outlineSoft),
-            ),
-            child: Icon(icon, size: 20, color: AppColors.lime),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(title, style: textTheme.titleSmall),
-                const SizedBox(height: AppSpacing.xxs),
-                Text(body, style: textTheme.bodySmall),
-              ],
-            ),
-          ),
+          Text(title, style: textTheme.titleSmall),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(body, style: textTheme.bodySmall),
         ],
       ),
     );
@@ -375,7 +320,7 @@ class _FilmingPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text('Film from the side.\nEvery time.', style: textTheme.displaySmall),
+          Text('Film from the side.\nEvery time.', style: textTheme.headlineLarge),
           const SizedBox(height: AppSpacing.md),
           Text(
             'Velocity is vertical travel. From the front that motion points at the '
@@ -386,47 +331,23 @@ class _FilmingPage extends StatelessWidget {
           const _CameraDiagram(),
           const SizedBox(height: AppSpacing.xl),
           const _FeatureRow(
-            icon: Icons.smartphone_rounded,
             title: 'Phone at hip or knee height',
             body: 'Low enough to see plates. High angles foreshorten the bar path.',
           ),
           const _FeatureRow(
-            icon: Icons.fullscreen_rounded,
             title: 'Whole body in frame',
             body: 'Your height in the image is the metre scale. Cropped feet means '
                 'guessed numbers.',
           ),
           const _FeatureRow(
-            icon: Icons.wb_sunny_outlined,
             title: 'Light the lifter, not the window',
             body: 'Backlighting turns you into a silhouette and the pose model loses '
                 'your joints.',
           ),
           const SizedBox(height: AppSpacing.lg),
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              border: Border.all(color: AppColors.outlineSoft),
-            ),
-            child: Row(
-              children: <Widget>[
-                const Icon(
-                  Icons.tips_and_updates_outlined,
-                  size: 18,
-                  color: AppColors.lime,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'Each lift has its own tips. You can revisit them any time from '
-                    'the record screen.',
-                    style: textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
+          Text(
+            'Each lift has its own tips on the record screen.',
+            style: textTheme.bodySmall,
           ),
         ],
       ),
@@ -445,7 +366,7 @@ class _CameraDiagram extends StatelessWidget {
         Expanded(
           child: _DiagramPanel(
             caption: 'Side view',
-            detail: 'Measureable',
+            detail: 'Measurable',
             colour: AppColors.success,
             icon: Icons.check_rounded,
             // A lifter seen from the side with the bar path drawn as a vertical arrow.
@@ -454,7 +375,7 @@ class _CameraDiagram extends StatelessWidget {
               children: <Widget>[
                 Icon(Icons.accessibility_new_rounded, size: 34, color: AppColors.textSecondary),
                 const SizedBox(height: AppSpacing.xs),
-                Icon(Icons.height_rounded, size: 22, color: AppColors.lime),
+                Icon(Icons.height_rounded, size: 22, color: AppColors.accent),
               ],
             ),
           ),
@@ -748,27 +669,12 @@ class _SelectCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(
-              color: selected ? AppColors.lime : AppColors.outlineSoft,
-              width: selected ? 1.6 : 1,
+              color: selected ? AppColors.accent : AppColors.outlineSoft,
+              width: selected ? 1.5 : 1,
             ),
           ),
           child: Row(
             children: <Widget>[
-              Container(
-                height: 44,
-                width: 44,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? AppColors.lime.withValues(alpha: 0.16)
-                      : AppColors.surfaceHigh,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                ),
-                child: Icon(
-                  icon,
-                  color: selected ? AppColors.lime : AppColors.textMuted,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -784,7 +690,7 @@ class _SelectCard extends StatelessWidget {
                 selected
                     ? Icons.check_circle_rounded
                     : Icons.circle_outlined,
-                color: selected ? AppColors.lime : AppColors.outline,
+                color: selected ? AppColors.accent : AppColors.outline,
               ),
             ],
           ),

@@ -20,15 +20,17 @@ class SectionHeader extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(title, style: textTheme.titleLarge),
+              Text(title, style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              )),
               if (subtitle != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.xs),
+                const SizedBox(height: AppSpacing.xxs),
                 Text(subtitle!, style: textTheme.bodySmall),
               ],
             ],

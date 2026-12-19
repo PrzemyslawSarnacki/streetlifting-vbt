@@ -75,21 +75,21 @@ class QualityScoreCard extends StatelessWidget {
             label: 'Range of motion',
             value: range,
             maximum: 40,
-            color: AppColors.lime,
+            color: AppColors.accent,
           ),
           const SizedBox(height: AppSpacing.sm),
           _ComponentBar(
             label: 'Phase timing',
             value: timing,
             maximum: 25,
-            color: AppColors.teal,
+            color: AppColors.traceAlt,
           ),
           const SizedBox(height: AppSpacing.sm),
           _ComponentBar(
             label: 'Tempo consistency',
             value: consistency,
             maximum: 20,
-            color: AppColors.violet,
+            color: AppColors.traceMuted,
           ),
           const SizedBox(height: AppSpacing.sm),
           _ComponentBar(
@@ -137,7 +137,7 @@ class QualityScoreCard extends StatelessWidget {
       return AppColors.success;
     }
     if (score >= 60) {
-      return AppColors.lime;
+      return AppColors.accent;
     }
     if (score >= 40) {
       return AppColors.warning;
@@ -258,7 +258,7 @@ class _AnglePill extends StatelessWidget {
             style: Theme.of(context)
                 .textTheme
                 .labelSmall
-                ?.copyWith(color: AppColors.lime),
+                ?.copyWith(color: AppColors.accent),
           ),
         ],
       ),
@@ -293,7 +293,7 @@ class InsightList extends StatelessWidget {
                 const Icon(
                   Icons.lightbulb_outline_rounded,
                   size: 14,
-                  color: AppColors.teal,
+                  color: AppColors.traceAlt,
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(

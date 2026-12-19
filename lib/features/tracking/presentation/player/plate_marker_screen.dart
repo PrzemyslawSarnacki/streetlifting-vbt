@@ -436,7 +436,7 @@ class _MarkerPainter extends CustomPainter {
       ..drawCircle(
         centre,
         radius,
-        Paint()..color = AppColors.lime.withValues(alpha: 0.16),
+        Paint()..color = AppColors.trace.withValues(alpha: 0.16),
       )
       ..drawCircle(
         centre,
@@ -444,9 +444,9 @@ class _MarkerPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.6
-          ..color = AppColors.lime,
+          ..color = AppColors.trace,
       )
-      ..drawCircle(centre, 3, Paint()..color = AppColors.lime);
+      ..drawCircle(centre, 3, Paint()..color = AppColors.trace);
   }
 
   @override

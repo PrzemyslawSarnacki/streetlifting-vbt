@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 
-/// Elevated content container with optional tap handling and an accent border.
+/// A quiet grouped surface: a flat fill, no outline unless one is asked for.
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
@@ -29,7 +29,7 @@ class AppCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: backgroundColor ?? AppColors.surface,
         borderRadius: radius,
-        border: Border.all(color: borderColor ?? AppColors.outlineSoft),
+        border: borderColor == null ? null : Border.all(color: borderColor!),
       ),
       child: Material(
         type: MaterialType.transparency,

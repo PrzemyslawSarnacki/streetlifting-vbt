@@ -7,7 +7,7 @@ enum AppButtonTone { primary, tonal, outline, ghost }
 
 /// The app's single button primitive.
 ///
-/// Guarantees a 54px touch target, a built-in loading state and consistent
+/// Guarantees a 52px touch target, a built-in loading state and consistent
 /// icon/text spacing, so screens never hand-roll button styling.
 class AppButton extends StatelessWidget {
   const AppButton({
@@ -46,7 +46,10 @@ class AppButton extends StatelessWidget {
           Icon(icon, size: 20),
           const SizedBox(width: AppSpacing.sm),
         ],
-        Text(label),
+        // Shrinks rather than overflows on a narrow phone with large text.
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
       ],
     );
 
@@ -71,7 +74,7 @@ class AppButton extends StatelessWidget {
 
     return SizedBox(
       width: expand ? double.infinity : null,
-      height: 54,
+      height: 52,
       child: button,
     );
   }

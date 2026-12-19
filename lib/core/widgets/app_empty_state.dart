@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 
-/// Friendly placeholder for empty lists, unimplemented features and
+/// Plain placeholder for empty lists, unimplemented features and
 /// "nothing here yet" states. Keeps empty screens feeling intentional.
 class AppEmptyState extends StatelessWidget {
   const AppEmptyState({
@@ -34,16 +34,7 @@ class AppEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Container(
-              height: 72,
-              width: 72,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.surfaceHigh,
-                border: Border.all(color: AppColors.outlineSoft),
-              ),
-              child: Icon(icon, size: 32, color: AppColors.lime),
-            ),
+            Icon(icon, size: 32, color: AppColors.textMuted),
             const SizedBox(height: AppSpacing.lg),
             Text(
               title,

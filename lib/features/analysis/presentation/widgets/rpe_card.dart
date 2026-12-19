@@ -26,11 +26,7 @@ import '../../domain/rpe_model.dart';
 /// * Overriding never edits history silently: the set stores the athlete's value, the
 ///   estimate stays visible alongside as a cross-check.
 class RpeCard extends ConsumerStatefulWidget {
-  const RpeCard({
-    super.key,
-    required this.liftSet,
-    required this.onOverride,
-  });
+  const RpeCard({super.key, required this.liftSet, required this.onOverride});
 
   final LiftSet liftSet;
 
@@ -58,17 +54,20 @@ class _RpeCardState extends ConsumerState<RpeCard> {
     final showRir = settings?.showRepsInReserve ?? true;
 
     final profile = ref.watch(velocityProfileProvider(set.exerciseId)).value;
-    final estimate = ref.watch(rpeModelProvider).estimate(
-      metrics: set.aggregateMetrics,
-      repCount: set.repCount,
-      loadKg: set.weightKg,
-      profile: estimationEnabled ? profile : null,
-      manualRpe: manual,
-    );
+    final estimate = ref
+        .watch(rpeModelProvider)
+        .estimate(
+          metrics: set.aggregateMetrics,
+          repCount: set.repCount,
+          loadKg: set.weightKg,
+          profile: estimationEnabled ? profile : null,
+          manualRpe: manual,
+        );
 
     // A stored estimate (logged before this setting existed, or before a profile
     // rebuild) is only shown while estimation is on.
-    final display = manual ??
+    final display =
+        manual ??
         (estimationEnabled
             ? estimate.isReliable
                   ? estimate.rpe
@@ -87,7 +86,7 @@ class _RpeCardState extends ConsumerState<RpeCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text('Effort', style: textTheme.labelSmall),
+                    Text('RPE', style: textTheme.labelMedium),
                     const SizedBox(height: AppSpacing.xxs),
                     if (display == null)
                       Text('Not rated', style: textTheme.titleLarge)
@@ -97,7 +96,7 @@ class _RpeCardState extends ConsumerState<RpeCard> {
                         textBaseline: TextBaseline.alphabetic,
                         children: <Widget>[
                           Text(
-                            'RPE ${display.toStringAsFixed(1)}',
+                            display.toStringAsFixed(1),
                             style: textTheme.headlineSmall?.copyWith(
                               color: accent,
                               fontFeatures: const <FontFeature>[
@@ -107,7 +106,7 @@ class _RpeCardState extends ConsumerState<RpeCard> {
                           ),
                           if (manual != null) ...<Widget>[
                             const SizedBox(width: AppSpacing.sm),
-                            _Badge(label: 'You', color: AppColors.violet),
+                            Text('your rating', style: textTheme.labelMedium),
                           ],
                         ],
                       ),
@@ -142,8 +141,7 @@ class _RpeCardState extends ConsumerState<RpeCard> {
               Expanded(
                 child: AppButton(
                   label: manual == null ? 'Set RPE' : 'Change RPE',
-                  icon: Icons.tune_rounded,
-                  tone: AppButtonTone.tonal,
+                  tone: AppButtonTone.outline,
                   isLoading: _busy,
                   onPressed: _busy ? null : _pickRpe,
                 ),
@@ -152,7 +150,6 @@ class _RpeCardState extends ConsumerState<RpeCard> {
                 const SizedBox(width: AppSpacing.sm),
                 AppButton(
                   label: 'Clear',
-                  icon: Icons.undo_rounded,
                   tone: AppButtonTone.ghost,
                   expand: false,
                   onPressed: _busy ? null : () => _save(null),
@@ -166,7 +163,8 @@ class _RpeCardState extends ConsumerState<RpeCard> {
   }
 
   Future<void> _pickRpe() async {
-    final current = widget.liftSet.rpe ??
+    final current =
+        widget.liftSet.rpe ??
         widget.liftSet.aggregateMetrics.estimatedRpe ??
         RpeModelConstants.unknownRpe;
 
@@ -211,33 +209,6 @@ Color _rpeColor(double? rpe) {
     return AppColors.warning;
   }
   return AppColors.danger;
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(AppSpacing.xs),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: 2,
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color),
-        ),
-      ),
-    );
-  }
 }
 
 class _RepsInReserveBadge extends StatelessWidget {

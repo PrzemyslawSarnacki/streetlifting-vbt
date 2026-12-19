@@ -105,7 +105,7 @@ class _ProfilePainter extends CustomPainter {
         project(minLoad, lineStartVelocity),
         project(lineMaxLoad, lineEndVelocity),
         Paint()
-          ..color = AppColors.lime
+          ..color = AppColors.trace
           ..strokeWidth = 2
           ..style = PaintingStyle.stroke,
       );
@@ -118,9 +118,9 @@ class _ProfilePainter extends CustomPainter {
         ..drawCircle(
           offset,
           5,
-          Paint()..color = AppColors.teal.withValues(alpha: 0.25),
+          Paint()..color = AppColors.traceAlt.withValues(alpha: 0.25),
         )
-        ..drawCircle(offset, 2.8, Paint()..color = AppColors.teal);
+        ..drawCircle(offset, 2.8, Paint()..color = AppColors.traceAlt);
     }
 
     // Predicted 1RM.
@@ -130,7 +130,7 @@ class _ProfilePainter extends CustomPainter {
         profile.minimumVelocityThreshold,
       );
       canvas
-        ..drawCircle(crossing, 6, Paint()..color = AppColors.violet)
+        ..drawCircle(crossing, 6, Paint()..color = AppColors.traceMuted)
         ..drawCircle(
           crossing,
           6,

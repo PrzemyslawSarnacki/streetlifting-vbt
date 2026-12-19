@@ -122,7 +122,7 @@ class AnalysisSetupCard extends ConsumerWidget {
                         : Icons.gps_not_fixed_rounded,
                     size: 15,
                     color: setup.tracksPlateManually
-                        ? AppColors.lime
+                        ? AppColors.accent
                         : AppColors.textSecondary,
                   ),
                   const SizedBox(width: AppSpacing.sm),
@@ -266,7 +266,7 @@ class _DiameterChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: selected
-          ? AppColors.lime.withValues(alpha: 0.18)
+          ? AppColors.accent.withValues(alpha: 0.18)
           : AppColors.surface,
       borderRadius: BorderRadius.circular(AppRadius.pill),
       child: InkWell(
@@ -280,7 +280,7 @@ class _DiameterChip extends StatelessWidget {
           child: Text(
             '$millimetres mm',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: selected ? AppColors.lime : AppColors.textSecondary,
+              color: selected ? AppColors.accent : AppColors.textSecondary,
             ),
           ),
         ),

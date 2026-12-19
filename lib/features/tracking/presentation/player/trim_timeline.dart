@@ -230,7 +230,7 @@ class _TimelinePainter extends CustomPainter {
       _trackTop + trackHeight,
     );
 
-    final accent = enabled ? AppColors.lime : AppColors.textMuted;
+    final accent = enabled ? AppColors.accent : AppColors.textMuted;
 
     // Selected region.
     canvas.drawRect(

@@ -461,7 +461,7 @@ class _TrimBodyState extends ConsumerState<_TrimBody> {
                               ?.copyWith(
                                 color: isTooShort
                                     ? AppColors.warning
-                                    : AppColors.lime,
+                                    : AppColors.accent,
                               ),
                         ),
                       ),
@@ -581,13 +581,13 @@ class _DetectedWindowBanner extends StatelessWidget {
         AppSpacing.sm,
       ),
       decoration: BoxDecoration(
-        color: AppColors.lime.withValues(alpha: 0.10),
+        color: AppColors.accent.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.lime.withValues(alpha: 0.35)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
       ),
       child: Row(
         children: <Widget>[
-          const Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.lime),
+          const Icon(Icons.auto_awesome_rounded, size: 16, color: AppColors.accent),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
@@ -634,7 +634,7 @@ class _SearchingBanner extends StatelessWidget {
                   minHeight: 4,
                   backgroundColor: AppColors.surfaceHigh,
                   valueColor: const AlwaysStoppedAnimation<Color>(
-                    AppColors.lime,
+                    AppColors.accent,
                   ),
                 ),
               ),

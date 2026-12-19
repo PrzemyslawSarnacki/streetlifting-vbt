@@ -178,11 +178,11 @@ class _ChartCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           Row(
             children: <Widget>[
-              _LegendDot(color: AppColors.teal, label: 'Logged sets'),
+              _LegendDot(color: AppColors.traceAlt, label: 'Logged sets'),
               const SizedBox(width: AppSpacing.md),
-              _LegendDot(color: AppColors.lime, label: 'Fitted line'),
+              _LegendDot(color: AppColors.accent, label: 'Fitted line'),
               const SizedBox(width: AppSpacing.md),
-              _LegendDot(color: AppColors.violet, label: 'Predicted 1RM'),
+              _LegendDot(color: AppColors.traceMuted, label: 'Predicted 1RM'),
             ],
           ),
         ],
@@ -288,7 +288,7 @@ class _OneRepMaxCard extends StatelessWidget {
                 value: Formatters.weightValue(oneRepMax, imperial: imperial),
                 unit: unit,
                 icon: Icons.fitness_center_rounded,
-                accent: AppColors.violet,
+                accent: AppColors.traceMuted,
               ),
             ),
             const SizedBox(width: AppSpacing.md),
@@ -336,7 +336,7 @@ class _GuidanceCard extends StatelessWidget {
                         '${readiness!.loadsRemaining == 1 ? 'weight' : 'weights'}.'
                   : 'Log ${readiness!.setsRemaining} more '
                         '${readiness!.setsRemaining == 1 ? 'set' : 'sets'}.',
-              style: textTheme.titleSmall?.copyWith(color: AppColors.lime),
+              style: textTheme.titleSmall?.copyWith(color: AppColors.accent),
             ),
             const SizedBox(height: AppSpacing.sm),
           ],

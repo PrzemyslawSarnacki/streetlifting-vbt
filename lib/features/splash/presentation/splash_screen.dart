@@ -80,32 +80,16 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment(0, -0.6),
-            radius: 1.3,
-            colors: <Color>[AppColors.surfaceHigh, AppColors.background],
-          ),
-        ),
+      body: SizedBox.expand(
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.xl),
             child: Column(
               children: <Widget>[
                 const Spacer(),
-                TweenAnimationBuilder<double>(
-                  tween: Tween<double>(begin: 0.9, end: 1),
-                  duration: const Duration(milliseconds: 700),
-                  curve: Curves.easeOutBack,
-                  builder: (context, scale, child) =>
-                      Transform.scale(scale: scale, child: child),
-                  child: const _LogoMark(),
-                ),
-                const SizedBox(height: AppSpacing.xl),
                 Text(
                   AppConstants.appName,
-                  style: textTheme.displayMedium,
+                  style: textTheme.headlineLarge,
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
@@ -118,9 +102,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
                 const Spacer(),
                 if (_error == null)
                   const SizedBox(
-                    width: 140,
+                    width: 96,
                     child: LinearProgressIndicator(
-                      minHeight: 4,
+                      minHeight: 2,
                       backgroundColor: AppColors.outlineSoft,
                       borderRadius: BorderRadius.all(Radius.circular(2)),
                     ),
@@ -146,41 +130,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Simple geometric mark: a lime plate on a dark plinth.
-class _LogoMark extends StatelessWidget {
-  const _LogoMark();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 104,
-      width: 104,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(30),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[AppColors.lime, AppColors.teal],
-        ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: AppColors.lime.withValues(alpha: 0.30),
-            blurRadius: 44,
-            spreadRadius: 4,
-          ),
-        ],
-      ),
-      child: const Center(
-        child: Icon(
-          Icons.fitness_center_rounded,
-          size: 48,
-          color: AppColors.ink,
         ),
       ),
     );

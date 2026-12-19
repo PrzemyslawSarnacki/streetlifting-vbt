@@ -178,7 +178,7 @@ class _FilterButton extends StatelessWidget {
 
     return Material(
       color: isOpen
-          ? AppColors.lime.withValues(alpha: 0.16)
+          ? AppColors.accent.withValues(alpha: 0.16)
           : AppColors.surfaceHigh,
       borderRadius: BorderRadius.circular(AppSpacing.md),
       child: InkWell(
@@ -195,14 +195,14 @@ class _FilterButton extends StatelessWidget {
               Icon(
                 Icons.tune_rounded,
                 size: 18,
-                color: active ? AppColors.lime : AppColors.textSecondary,
+                color: active ? AppColors.accent : AppColors.textSecondary,
               ),
               if (active) ...<Widget>[
                 const SizedBox(width: AppSpacing.xs),
                 Text(
                   '$activeCount',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.lime,
+                    color: AppColors.accent,
                   ),
                 ),
               ],
@@ -319,7 +319,7 @@ class _SelectableChip extends StatelessWidget {
 
     return Material(
       color: selected
-          ? AppColors.lime.withValues(alpha: 0.18)
+          ? AppColors.accent.withValues(alpha: 0.18)
           : AppColors.surface,
       borderRadius: BorderRadius.circular(AppRadius.pill),
       child: InkWell(
@@ -333,7 +333,7 @@ class _SelectableChip extends StatelessWidget {
           child: Text(
             count == null ? label : '$label · $count',
             style: textTheme.labelSmall?.copyWith(
-              color: selected ? AppColors.lime : AppColors.textSecondary,
+              color: selected ? AppColors.accent : AppColors.textSecondary,
             ),
           ),
         ),
@@ -351,7 +351,7 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.lime.withValues(alpha: 0.18),
+      color: AppColors.accent.withValues(alpha: 0.18),
       borderRadius: BorderRadius.circular(AppRadius.pill),
       child: InkWell(
         onTap: onRemove,
@@ -367,11 +367,11 @@ class _Chip extends StatelessWidget {
               Text(
                 label,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: AppColors.lime,
+                  color: AppColors.accent,
                 ),
               ),
               const SizedBox(width: AppSpacing.xs),
-              const Icon(Icons.close_rounded, size: 12, color: AppColors.lime),
+              const Icon(Icons.close_rounded, size: 12, color: AppColors.accent),
             ],
           ),
         ),

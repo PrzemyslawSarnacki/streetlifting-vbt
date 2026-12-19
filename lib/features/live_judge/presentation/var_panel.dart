@@ -37,7 +37,7 @@ class VarPanel extends ConsumerWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                const Icon(Icons.sports_rounded, color: AppColors.lime, size: 20),
+                const Icon(Icons.sports_rounded, color: AppColors.accent, size: 20),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(

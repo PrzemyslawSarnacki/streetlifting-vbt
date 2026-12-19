@@ -80,7 +80,7 @@ class _FilmingTipsSheet extends StatelessWidget {
                 const Icon(
                   Icons.lock_outline_rounded,
                   size: 16,
-                  color: AppColors.teal,
+                  color: AppColors.traceAlt,
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
@@ -113,14 +113,14 @@ class _MustSeeRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: AppColors.lime.withValues(alpha: 0.08),
+        color: AppColors.accent.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(AppSpacing.md),
-        border: Border.all(color: AppColors.lime.withValues(alpha: 0.35)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Icon(Icons.visibility_outlined, size: 16, color: AppColors.lime),
+          const Icon(Icons.visibility_outlined, size: 16, color: AppColors.accent),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -128,7 +128,7 @@ class _MustSeeRow extends StatelessWidget {
               children: <Widget>[
                 Text(
                   'Must stay visible',
-                  style: textTheme.labelSmall?.copyWith(color: AppColors.lime),
+                  style: textTheme.labelSmall?.copyWith(color: AppColors.accent),
                 ),
                 const SizedBox(height: AppSpacing.xxs),
                 Text(landmarks.join(' · '), style: textTheme.bodySmall),

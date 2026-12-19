@@ -210,7 +210,7 @@ class _RepBar extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.fade,
               style: textTheme.labelSmall?.copyWith(
-                color: isActive ? AppColors.lime : AppColors.textSecondary,
+                color: isActive ? AppColors.trace : AppColors.textSecondary,
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -223,8 +223,8 @@ class _RepBar extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: isActive
-                          ? AppColors.lime
-                          : AppColors.lime.withValues(alpha: 0.55),
+                          ? AppColors.trace
+                          : AppColors.trace.withValues(alpha: 0.55),
                       borderRadius: const BorderRadius.vertical(
                         top: Radius.circular(3),
                       ),
@@ -237,7 +237,7 @@ class _RepBar extends StatelessWidget {
             Text(
               '${rep.index + 1}',
               style: textTheme.labelSmall?.copyWith(
-                color: isActive ? AppColors.lime : AppColors.textMuted,
+                color: isActive ? AppColors.trace : AppColors.textMuted,
               ),
             ),
           ],
@@ -268,17 +268,17 @@ class _BarChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: selected
-              ? AppColors.lime.withValues(alpha: 0.16)
+              ? AppColors.accent.withValues(alpha: 0.16)
               : AppColors.surfaceHigh,
           borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
-            color: selected ? AppColors.lime : AppColors.outlineSoft,
+            color: selected ? AppColors.accent : AppColors.outlineSoft,
           ),
         ),
         child: Text(
           label,
           style: textTheme.labelSmall?.copyWith(
-            color: selected ? AppColors.lime : AppColors.textSecondary,
+            color: selected ? AppColors.accent : AppColors.textSecondary,
           ),
         ),
       ),

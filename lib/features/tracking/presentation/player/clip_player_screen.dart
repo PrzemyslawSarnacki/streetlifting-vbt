@@ -687,17 +687,17 @@ class _TrimmedBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(color: AppColors.lime.withValues(alpha: 0.5)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          const Icon(Icons.content_cut_rounded, size: 12, color: AppColors.lime),
+          const Icon(Icons.content_cut_rounded, size: 12, color: AppColors.accent),
           const SizedBox(width: 6),
           Text(
             'Trimmed · ${Formatters.clipDuration(clip.trimmedDuration)}',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: AppColors.lime,
+              color: AppColors.accent,
             ),
           ),
         ],
@@ -726,7 +726,7 @@ class _PoseToggleButton extends StatelessWidget {
           child: Icon(
             active ? Icons.accessibility_new_rounded : Icons.accessibility_rounded,
             size: 20,
-            color: active ? AppColors.lime : AppColors.textMuted,
+            color: active ? AppColors.accent : AppColors.textMuted,
           ),
         ),
       ),

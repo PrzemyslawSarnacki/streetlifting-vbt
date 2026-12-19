@@ -93,7 +93,7 @@ class _Searching extends StatelessWidget {
             value: fraction,
             minHeight: 6,
             backgroundColor: AppColors.surfaceHigh,
-            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.lime),
+            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.accent),
           ),
         ),
         Align(
@@ -221,9 +221,9 @@ class _Frame extends StatelessWidget {
         AppSpacing.xs,
       ),
       decoration: BoxDecoration(
-        color: AppColors.lime.withValues(alpha: 0.08),
+        color: AppColors.accent.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.lime.withValues(alpha: 0.30)),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.30)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

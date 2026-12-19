@@ -39,7 +39,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Rep judging** | Squat hip-vs-knee or dip shoulder-vs-elbow depth, lockout, and no downward movement, each with its reason |
 | **Path overlay** | Movement path drawn on the video, coloured by velocity zone |
 | **Auto-trim** | Finds the reps in a quick first pass and cuts the clip to them before the analysis (setting-controlled), 1.5 s lead-in / 1.0 s lead-out. Then waits, so the trimmed video can be checked, saved, adjusted or undone |
-| **Live referee** | Judges while you lift and calls it out loud: competition squat, bench, dip, pull-up and muscle-up, a single attempt or a counted set. Optional VAR records the set with the calls, to review on the clip |
+| **Live referee** | Judges while you lift and calls it out loud: competition squat, bench, dip, pull-up and muscle-up, a single attempt or a counted set. Set plans for paused and tempo work ("2 s pause, 3 reps": *Press!* after the pause, *Rack!* after the third), with each rep's down / pause / up times shown live. Optional VAR records the set with the calls and tempos, to review on the clip |
 | **Save trimmed video** | Writes the trimmed part to the phone's gallery, without re-encoding in the normal case. The full recording stays in the app |
 | **Fine-tune** | Draggable two-handle timeline with a **live frame preview while dragging**, one-frame nudge buttons, "use detected set", frame-snapped, non-destructive |
 | **Configurable dip standard** | Upper-arm-parallel or shoulder-below-elbow, persisted in settings |
@@ -64,7 +64,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Onboarding teaches filming** | Side-vs-front diagram plus the three setup rules, before any numbers are shown |
 | **RPE preferences** | Estimation can be switched off entirely; reps-in-reserve is independently toggleable |
 | **Repository decode cache** | `LiftSet` rows are decoded once per change instead of once per read, with count-based invalidation for out-of-band writes |
-| Tests | 567 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, set finding, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity, live referee (all five lifts, both modes), live camera geometry |
+| Tests | 584 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, set finding, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity, live referee (all five lifts, both modes, pauses, tempo, rep targets), live camera geometry, live referee screen layout, main tabs on a small phone |
 
 See [Roadmap](#roadmap) for what is deliberately left for a later phase.
 
@@ -269,6 +269,15 @@ dart run tool/evaluate_examples.dart /tmp/ev/frames /tmp/ev/pose full
 
 MediaPipe stands in for ML Kit here, so joint positions differ slightly from the phone.
 
+### Screenshots for design review
+
+`tool/screens/screens_test.dart` renders the main screens with real fonts and seeded data to PNG files:
+
+```sh
+flutter test tool/screens/screens_test.dart --dart-define=OUT=/tmp/screens          # phone-sized
+flutter test tool/screens/screens_test.dart --dart-define=OUT=/tmp/screens --dart-define=TALL=true --dart-define=ONLY=analysis,settings
+```
+
 Repositories depend on `JsonKeyValueStore`, and `VideoStorage`/`VideoProbeService`/`MediaPickerService` are interfaces, so the media workflows are tested against fakes without platform channels or temp directories.
 
 ---
@@ -328,6 +337,7 @@ exported video. It also writes the copy for *Save trimmed video*, which `gal` ad
 * **Depth is stored per rep, not per set** — a set is not uniformly legal. Persisting only an aggregate would make "which rep was high?" unanswerable later, which is the question the athlete actually asks.
 * **Three verdict states, not two** — an occluded rep is amber "unclear", never green. Green would credit a rep that was never judged; red would fail one that may have been legal.
 * **The dip standard is a setting, not a code path** — the same weighted dip is legal in one federation and not another, so both standards are thresholds on one measured margin.
+* **Monochrome interface, colour for meaning** — the UI is neutral greys with off-white for whatever can be pressed or is selected, the way a referee's lights are white for a good lift. Red, green and amber appear only for verdicts and warnings, and the saturated trace colours only on video overlays and charts, where they must stand out from the picture. Component styles live in `AppTheme`, so screens do not restyle chips or switches one by one.
 * **Offline is enforced, not promised** — `INTERNET` and `ACCESS_NETWORK_STATE` are stripped at manifest-merge time (`tools:node="remove"`), so the claim holds even if a dependency would otherwise reach the network.
 
 ---

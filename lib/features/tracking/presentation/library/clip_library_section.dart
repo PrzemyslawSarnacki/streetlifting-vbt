@@ -12,16 +12,12 @@ import '../../../../domain/entities/exercise.dart';
 import '../../../../domain/entities/video_clip.dart';
 import '../../application/tracking_providers.dart';
 
-/// Horizontal shelf of the most recent clips.
+/// The most recent clips, newest first, one row each.
 ///
-/// A carousel rather than a grid or a list because this sits inside the tracking
-/// hub: the athlete wants "the set I just filmed" one tap away, not a browsing
-/// experience. A full library screen is a Phase 4 concern.
+/// A list rather than a carousel: the set you just filmed is at the top, and the
+/// rest can be scanned by name and date without swiping.
 class ClipLibrarySection extends ConsumerWidget {
-  const ClipLibrarySection({super.key, this.onImport});
-
-  /// Invoked by the empty state's action (and the header's import button).
-  final VoidCallback? onImport;
+  const ClipLibrarySection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -30,42 +26,27 @@ class ClipLibrarySection extends ConsumerWidget {
 
     return switch (clips) {
       AsyncData(value: final items) when items.isEmpty => AppEmptyState(
-        icon: Icons.video_library_rounded,
+        icon: Icons.video_library_outlined,
         title: 'No clips yet',
-        message: 'Record a set or import a video from your gallery. Everything '
-            'stays on this device.',
+        message: 'Your recorded and imported sets show up here.',
         compact: true,
-        action: onImport == null
-            ? null
-            : TextButton.icon(
-                onPressed: onImport,
-                icon: const Icon(Icons.photo_library_rounded, size: 18),
-                label: const Text('Import a video'),
-              ),
       ),
-      AsyncData(value: final items) => SizedBox(
-        height: _ClipCard.height,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.zero,
-          itemCount: items.length,
-          separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.md),
-          itemBuilder: (context, index) {
-            final clip = items[index];
-            return _ClipCard(
+      AsyncData(value: final items) => Column(
+        children: <Widget>[
+          for (final clip in items)
+            _ClipRow(
               clip: clip,
               exercise: _exerciseFor(clip, exercises),
               onTap: () => context.push(AppRoutes.clipDetailPath(clip.id)),
-            );
-          },
-        ),
+            ),
+        ],
       ),
       AsyncError(:final error) => AppErrorView(
         error: error,
         onRetry: () => ref.invalidate(recentVideoClipsProvider),
       ),
       _ => const SizedBox(
-        height: _ClipCard.height,
+        height: 120,
         child: Center(child: CircularProgressIndicator()),
       ),
     };
@@ -85,8 +66,8 @@ class ClipLibrarySection extends ConsumerWidget {
   }
 }
 
-class _ClipCard extends StatelessWidget {
-  const _ClipCard({
+class _ClipRow extends StatelessWidget {
+  const _ClipRow({
     required this.clip,
     required this.exercise,
     required this.onTap,
@@ -96,139 +77,63 @@ class _ClipCard extends StatelessWidget {
   final Exercise? exercise;
   final VoidCallback onTap;
 
-  static const double width = 168;
-  static const double _previewHeight = 104;
-  static const double height = _previewHeight + 62;
-
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final details = <String>[
+      Formatters.date(clip.recordedAt),
+      Formatters.clipDuration(clip.trimmedDuration),
+      if (clip.isTrimmed) 'trimmed',
+    ].join(' · ');
 
-    return SizedBox(
-      width: width,
-      child: Material(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              SizedBox(
-                height: _previewHeight,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    // No decoded thumbnail: see TrimTimeline's doc comment. A
-                    // neutral plate with the clip's own metadata is honest and
-                    // costs no decoder.
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: <Color>[
-                            AppColors.surfaceHigh,
-                            AppColors.background,
-                          ],
-                        ),
-                      ),
-                      child: Center(
-                        child: Icon(
-                          Icons.play_circle_fill_rounded,
-                          size: 34,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      right: AppSpacing.sm,
-                      bottom: AppSpacing.sm,
-                      child: _Badge(
-                        label: Formatters.clipDuration(clip.trimmedDuration),
-                      ),
-                    ),
-                    if (clip.isTrimmed)
-                      Positioned(
-                        left: AppSpacing.sm,
-                        top: AppSpacing.sm,
-                        child: _Badge(
-                          label: 'Trimmed',
-                          accent: AppColors.lime,
-                          icon: Icons.content_cut_rounded,
-                        ),
-                      ),
-                  ],
-                ),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: Row(
+          children: <Widget>[
+            // No decoded thumbnail: see TrimTimeline's doc comment. A plain
+            // tile costs no decoder.
+            Container(
+              height: 48,
+              width: 48,
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.sm,
-                  AppSpacing.md,
-                  AppSpacing.sm,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      exercise?.name ?? clip.source.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: AppSpacing.xxs),
-                    Text(
-                      '${Formatters.date(clip.recordedAt)} · '
-                      '${clip.resolutionLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelSmall,
-                    ),
-                  ],
-                ),
+              child: const Icon(
+                Icons.play_arrow_rounded,
+                color: AppColors.textMuted,
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge({required this.label, this.accent, this.icon});
-
-  final String label;
-  final Color? accent;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = accent ?? AppColors.textPrimary;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.62),
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (icon != null) ...<Widget>[
-            Icon(icon, size: 10, color: color),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: color,
-              fontSize: 10,
             ),
-          ),
-        ],
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    exercise?.name ?? clip.source.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textMuted,
+            ),
+          ],
+        ),
       ),
     );
   }

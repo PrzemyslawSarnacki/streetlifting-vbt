@@ -5,8 +5,11 @@ import '../theme/app_spacing.dart';
 
 /// Compact readout for a single metric (velocity, ROM, pause…).
 ///
+/// A label above a large number, nothing else: the number is the point.
 /// Numbers use tabular figures so values do not jump horizontally while they
-/// update at 60fps during a set.
+/// update during a set. [accent] colours the value only when it carries
+/// meaning (a warning, a verdict); [icon] is accepted for older callers and
+/// not drawn.
 class MetricTile extends StatelessWidget {
   const MetricTile({
     super.key,
@@ -28,55 +31,49 @@ class MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final accentColor = accent ?? AppColors.lime;
+    final valueColor = isDimmed
+        ? AppColors.textMuted
+        : _meaningful(accent)
+        ? accent!
+        : AppColors.textPrimary;
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.md,
-      ),
+      padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.outlineSoft),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              if (icon != null) ...<Widget>[
-                Icon(icon, size: 13, color: accentColor),
-                const SizedBox(width: AppSpacing.xs),
-              ],
-              Expanded(
-                child: Text(
-                  label.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelSmall,
-                ),
-              ),
-            ],
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.labelMedium,
           ),
-          const SizedBox(height: AppSpacing.sm),
+          const SizedBox(height: AppSpacing.xs),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: <Widget>[
-              Text(
-                value,
-                style: textTheme.headlineSmall?.copyWith(
-                  color: isDimmed ? AppColors.textMuted : accentColor,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.headlineSmall?.copyWith(
+                    color: valueColor,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
                 ),
               ),
               if (unit != null) ...<Widget>[
-                const SizedBox(width: AppSpacing.xxs),
-                Text(unit!, style: textTheme.labelSmall),
+                const SizedBox(width: AppSpacing.xs),
+                Text(unit!, style: textTheme.labelMedium),
               ],
             ],
           ),
@@ -84,4 +81,10 @@ class MetricTile extends StatelessWidget {
       ),
     );
   }
+
+  /// Only semantic colours tint a value; decorative series colours do not.
+  static bool _meaningful(Color? color) =>
+      color == AppColors.danger ||
+      color == AppColors.warning ||
+      color == AppColors.success;
 }

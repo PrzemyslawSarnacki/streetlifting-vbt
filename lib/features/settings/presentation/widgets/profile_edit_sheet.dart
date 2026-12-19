@@ -261,17 +261,17 @@ class _ProfileEditSheetState extends ConsumerState<ProfileEditSheet> {
                     selected: _experience == level,
                     showCheckmark: false,
                     backgroundColor: AppColors.surfaceHigh,
-                    selectedColor: AppColors.lime.withValues(alpha: 0.18),
+                    selectedColor: AppColors.accent.withValues(alpha: 0.18),
                     side: BorderSide(
                       color: _experience == level
-                          ? AppColors.lime
+                          ? AppColors.accent
                           : AppColors.outlineSoft,
                     ),
                     labelStyle: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: _experience == level
-                          ? AppColors.lime
+                          ? AppColors.accent
                           : AppColors.textSecondary,
                     ),
                     onSelected: (_) =>

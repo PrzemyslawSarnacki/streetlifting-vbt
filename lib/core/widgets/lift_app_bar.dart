@@ -34,13 +34,12 @@ class LiftAppBar extends StatelessWidget implements PreferredSizeWidget {
       centerTitle: false,
       automaticallyImplyLeading: showBackButton,
       leading: leading,
-      titleSpacing: AppSpacing.screenPadding,
+      titleSpacing: showBackButton || leading != null ? 0 : AppSpacing.screenPadding,
       title: Text(
         title,
-        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.5,
-        ),
+        style: showBackButton || leading != null
+            ? Theme.of(context).textTheme.titleLarge
+            : Theme.of(context).textTheme.headlineMedium,
       ),
       actions: <Widget>[
         ...?actions,

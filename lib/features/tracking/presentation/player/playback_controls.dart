@@ -78,18 +78,18 @@ class _SpeedChip extends StatelessWidget {
           ),
           decoration: BoxDecoration(
             color: isSelected
-                ? AppColors.lime.withValues(alpha: 0.18)
+                ? AppColors.accent.withValues(alpha: 0.18)
                 : AppColors.surface,
             borderRadius: BorderRadius.circular(AppRadius.pill),
             border: Border.all(
-              color: isSelected ? AppColors.lime : AppColors.outlineSoft,
+              color: isSelected ? AppColors.accent : AppColors.outlineSoft,
             ),
           ),
           child: Text(
             label,
             style: Theme.of(context).textTheme.labelLarge?.copyWith(
               color: isSelected
-                  ? AppColors.lime
+                  ? AppColors.accent
                   : AppColors.textSecondary.withValues(
                       alpha: enabled ? 1 : 0.4,
                     ),
@@ -140,7 +140,7 @@ class PlaybackTransport extends StatelessWidget {
             height: 64,
             width: 64,
             decoration: const BoxDecoration(
-              color: AppColors.lime,
+              color: AppColors.accent,
               shape: BoxShape.circle,
             ),
             child: Icon(
@@ -301,9 +301,9 @@ class ClipScrubber extends StatelessWidget {
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
             trackHeight: 4,
-            activeTrackColor: AppColors.lime,
+            activeTrackColor: AppColors.accent,
             inactiveTrackColor: AppColors.surfaceHigh,
-            thumbColor: AppColors.lime,
+            thumbColor: AppColors.accent,
             overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
           ),
           child: Slider(

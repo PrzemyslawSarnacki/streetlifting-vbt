@@ -37,12 +37,26 @@ import 'widgets/rpe_card.dart';
 /// 5. **Whether it counted** — per-rep depth verdicts.
 /// 6. **What it looked like** — the bar path.
 ///
-/// Each block is independently useful, so they are separate cards rather than one long
-/// column: an athlete checking depth should not have to scroll past a velocity legend.
+/// The blocks are plain sections under short headings, in that reading order.
+///
+/// The view scrolls itself. A screen that wants more above or below the
+/// breakdown passes it as [leading] or [trailing] instead of nesting the view in
+/// another scrolling list, which cannot lay out.
 class SetAnalysisView extends ConsumerWidget {
-  const SetAnalysisView({super.key, required this.liftSet});
+  const SetAnalysisView({
+    super.key,
+    required this.liftSet,
+    this.leading = const <Widget>[],
+    this.trailing = const <Widget>[],
+  });
 
   final LiftSet liftSet;
+
+  /// Shown above the breakdown, inside the same scrolling list.
+  final List<Widget> leading;
+
+  /// Shown below the breakdown, inside the same scrolling list.
+  final List<Widget> trailing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -57,36 +71,28 @@ class SetAnalysisView extends ConsumerWidget {
         AppSpacing.xxxl,
       ),
       children: <Widget>[
-        _HeaderCard(liftSet: liftSet, imperial: imperial),
-        const SizedBox(height: AppSpacing.xl),
+        ...leading,
+        _Header(liftSet: liftSet, imperial: imperial),
+        const SizedBox(height: AppSpacing.xxl),
 
-        const SectionHeader(
-          title: 'Velocity',
-          subtitle: 'Mean concentric velocity is the number VBT programming uses.',
-        ),
+        const SectionHeader(title: 'Velocity'),
         const SizedBox(height: AppSpacing.md),
         _VelocityGrid(metrics: metrics),
         const SizedBox(height: AppSpacing.md),
         VelocityZoneExplainer(metrics: metrics),
 
-        const SizedBox(height: AppSpacing.xl),
+        const SizedBox(height: AppSpacing.xxl),
         const SectionHeader(title: 'Effort'),
         const SizedBox(height: AppSpacing.md),
         _EffortCard(liftSet: liftSet),
 
-        const SizedBox(height: AppSpacing.xl),
-        const SectionHeader(
-          title: 'Depth',
-          subtitle: 'Judged at the turnaround of each rep.',
-        ),
+        const SizedBox(height: AppSpacing.xxl),
+        const SectionHeader(title: 'Depth'),
         const SizedBox(height: AppSpacing.md),
         AppCard(child: DepthBreakdown(liftSet: liftSet)),
 
-        const SizedBox(height: AppSpacing.xl),
-        const SectionHeader(
-          title: 'Bar path',
-          subtitle: 'Every rep overlaid. A fanned-out set is a drifting bar.',
-        ),
+        const SizedBox(height: AppSpacing.xxl),
+        const SectionHeader(title: 'Bar path'),
         const SizedBox(height: AppSpacing.md),
         AppCard(
           padding: const EdgeInsets.all(AppSpacing.sm),
@@ -95,15 +101,16 @@ class SetAnalysisView extends ConsumerWidget {
 
         const SizedBox(height: AppSpacing.xl),
         _ExportRow(liftSet: liftSet),
-        const SizedBox(height: AppSpacing.xl),
+        const SizedBox(height: AppSpacing.xxl),
         _EstimateNotes(liftSet: liftSet),
+        ...trailing,
       ],
     );
   }
 }
 
-class _HeaderCard extends StatelessWidget {
-  const _HeaderCard({required this.liftSet, required this.imperial});
+class _Header extends StatelessWidget {
+  const _Header({required this.liftSet, required this.imperial});
 
   final LiftSet liftSet;
   final bool imperial;
@@ -113,75 +120,62 @@ class _HeaderCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final unit = Formatters.weightUnit(imperial: imperial);
 
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(liftSet.exerciseName, style: textTheme.headlineSmall),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.md,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text(
+              Formatters.dateTime(liftSet.performedAt) +
+                  (liftSet.isWarmup ? ' · warm-up' : ''),
+              style: textTheme.labelMedium,
+            ),
+            VelocityZonePill(zone: liftSet.aggregateMetrics.zone),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _HeaderStat(
+                label: 'Load',
+                value:
+                    '${Formatters.weightValue(liftSet.weightKg, imperial: imperial)} $unit',
+              ),
+            ),
+            Expanded(
+              child: _HeaderStat(label: 'Reps', value: '${liftSet.repCount}'),
+            ),
+            Expanded(
+              child: _HeaderStat(
+                label: 'Volume',
+                value:
+                    '${Formatters.weightValue(liftSet.volumeKg, imperial: imperial)} $unit',
+              ),
+            ),
+          ],
+        ),
+        if (liftSet.note != null &&
+            liftSet.note!.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: AppSpacing.lg),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(liftSet.exerciseName, style: textTheme.titleLarge),
-                    const SizedBox(height: AppSpacing.xxs),
-                    Text(
-                      Formatters.dateTime(liftSet.performedAt),
-                      style: textTheme.labelSmall,
-                    ),
-                  ],
-                ),
+              const Icon(
+                Icons.sticky_note_2_outlined,
+                size: 14,
+                color: AppColors.textMuted,
               ),
-              if (liftSet.isWarmup)
-                Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.sm),
-                  child: Text('WARM-UP', style: textTheme.labelSmall),
-                ),
-              VelocityZonePill(zone: liftSet.aggregateMetrics.zone),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(child: Text(liftSet.note!, style: textTheme.bodySmall)),
             ],
           ),
-          const SizedBox(height: AppSpacing.lg),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: _HeaderStat(
-                  label: 'Load',
-                  value:
-                      '${Formatters.weightValue(liftSet.weightKg, imperial: imperial)} $unit',
-                ),
-              ),
-              Expanded(
-                child: _HeaderStat(label: 'Reps', value: '${liftSet.repCount}'),
-              ),
-              Expanded(
-                child: _HeaderStat(
-                  label: 'Volume',
-                  value:
-                      '${Formatters.weightValue(liftSet.volumeKg, imperial: imperial)} $unit',
-                ),
-              ),
-            ],
-          ),
-          if (liftSet.note != null && liftSet.note!.trim().isNotEmpty) ...<Widget>[
-            const SizedBox(height: AppSpacing.lg),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Icon(
-                  Icons.sticky_note_2_outlined,
-                  size: 14,
-                  color: AppColors.textMuted,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Expanded(
-                  child: Text(liftSet.note!, style: textTheme.bodySmall),
-                ),
-              ],
-            ),
-          ],
         ],
-      ),
+      ],
     );
   }
 }
@@ -198,9 +192,9 @@ class _HeaderStat extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(label, style: textTheme.labelSmall),
+        Text(label, style: textTheme.labelMedium),
         const SizedBox(height: AppSpacing.xxs),
-        Text(value, style: textTheme.titleMedium),
+        Text(value, style: textTheme.titleLarge),
       ],
     );
   }
@@ -235,7 +229,7 @@ class _VelocityGrid extends StatelessWidget {
                 value: Formatters.velocity(metrics.peakConcentricVelocity),
                 unit: Formatters.velocityUnit,
                 icon: Icons.bolt_rounded,
-                accent: AppColors.teal,
+                accent: AppColors.traceAlt,
                 isDimmed: !hasVelocity,
               ),
             ),
@@ -250,7 +244,7 @@ class _VelocityGrid extends StatelessWidget {
                 value: Formatters.meters(metrics.romMeters),
                 unit: Formatters.metersUnit,
                 icon: Icons.height_rounded,
-                accent: AppColors.violet,
+                accent: AppColors.traceMuted,
                 isDimmed: metrics.romMeters <= 0,
               ),
             ),
@@ -284,23 +278,18 @@ class VelocityZoneExplainer extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        VelocityZonePill(zone: metrics.zone),
-        const SizedBox(width: AppSpacing.sm),
         Expanded(
-          child: Text(
-            switch (metrics.zone) {
-              VelocityZone.speed =>
-                'Fast bar speed. This is power or speed work, not strength work.',
-              VelocityZone.strengthSpeed =>
-                'Moderate bar speed. This is the strength-speed end of the curve.',
-              VelocityZone.speedStrength =>
-                'Slow bar speed. This is heavy strength work — expect high effort.',
-              VelocityZone.strength =>
-                'Very slow bar speed. This is maximal strength work, or the set was '
-                    'taken close to failure.',
-            },
-            style: textTheme.bodySmall,
-          ),
+          child: Text(switch (metrics.zone) {
+            VelocityZone.speed =>
+              'Fast bar speed. This is power or speed work, not strength work.',
+            VelocityZone.strengthSpeed =>
+              'Moderate bar speed. This is the strength-speed end of the curve.',
+            VelocityZone.speedStrength =>
+              'Slow bar speed. This is heavy strength work — expect high effort.',
+            VelocityZone.strength =>
+              'Very slow bar speed. This is maximal strength work, or the set was '
+                  'taken close to failure.',
+          }, style: textTheme.bodySmall),
         ),
       ],
     );
@@ -327,8 +316,8 @@ class _EffortCard extends ConsumerWidget {
                 value: Formatters.percentValue(metrics.velocityLossPercent),
                 unit: '%',
                 icon: Icons.trending_down_rounded,
-                accent: metrics.velocityLossPercent >=
-                        VelocityLossThresholds.high
+                accent:
+                    metrics.velocityLossPercent >= VelocityLossThresholds.high
                     ? AppColors.danger
                     : metrics.velocityLossPercent >=
                           VelocityLossThresholds.moderate
@@ -343,7 +332,7 @@ class _EffortCard extends ConsumerWidget {
                 value: Formatters.durationSeconds(metrics.pauseDuration),
                 unit: Formatters.secondsUnit,
                 icon: Icons.pause_rounded,
-                accent: AppColors.teal,
+                accent: AppColors.traceAlt,
                 isDimmed: metrics.pauseDuration == Duration.zero,
               ),
             ),
@@ -352,9 +341,8 @@ class _EffortCard extends ConsumerWidget {
         const SizedBox(height: AppSpacing.md),
         RpeCard(
           liftSet: liftSet,
-          onOverride: (rpe) => ref
-              .read(setRpeOverrideProvider)
-              .call(liftSet.id, rpe),
+          onOverride: (rpe) =>
+              ref.read(setRpeOverrideProvider).call(liftSet.id, rpe),
         ),
         if (metrics.velocityLossPercent > 0) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
@@ -373,7 +361,7 @@ class _VelocityLossHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final (icon, message, colour) = switch (loss) {
+    final (_, message, _) = switch (loss) {
       >= VelocityLossThresholds.high => (
         Icons.warning_amber_rounded,
         'Large velocity loss. Either the set was taken close to failure or the '
@@ -397,14 +385,8 @@ class _VelocityLossHint extends StatelessWidget {
       ),
     };
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Icon(icon, size: 14, color: colour),
-        const SizedBox(width: AppSpacing.xs),
-        Expanded(child: Text(message, style: textTheme.labelSmall)),
-      ],
-    );
+    // The tile above already carries the colour; the sentence stays plain.
+    return Text(message, style: textTheme.bodySmall);
   }
 
   /// Lower bound for "little velocity loss".
@@ -427,7 +409,7 @@ class _ExportRow extends ConsumerWidget {
           child: AppButton(
             label: 'Export',
             icon: Icons.ios_share_rounded,
-            tone: AppButtonTone.tonal,
+            tone: AppButtonTone.outline,
             onPressed: () => showExportSheet(
               context: context,
               ref: ref,
@@ -465,13 +447,15 @@ class _EstimateNotes extends ConsumerWidget {
     final profile = ref
         .watch(velocityProfileProvider(liftSet.exerciseId))
         .value;
-    final estimate = ref.watch(rpeModelProvider).estimate(
-      metrics: liftSet.aggregateMetrics,
-      repCount: liftSet.repCount,
-      loadKg: liftSet.weightKg,
-      profile: profile,
-      manualRpe: liftSet.rpe,
-    );
+    final estimate = ref
+        .watch(rpeModelProvider)
+        .estimate(
+          metrics: liftSet.aggregateMetrics,
+          repCount: liftSet.repCount,
+          loadKg: liftSet.weightKg,
+          profile: profile,
+          manualRpe: liftSet.rpe,
+        );
     final exercise = ref
         .watch(exercisesProvider)
         .value
@@ -481,36 +465,34 @@ class _EstimateNotes extends ConsumerWidget {
         ? AnalysisProfile.generic
         : AnalysisProfile.forExercise(exercise);
 
-    return AppCard(
-      backgroundColor: AppColors.surfaceHigh.withValues(alpha: 0.4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('How these were measured', style: textTheme.titleSmall),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text('How these were measured', style: textTheme.labelLarge),
+        const SizedBox(height: AppSpacing.sm),
+        _Note(text: profileInfo.label),
+        _Note(text: estimate.explanation),
+        _Note(
+          text:
+              'Scale was derived from your body and, where visible, the plates. '
+              'A side-on camera is required for accurate vertical tracking.',
+        ),
+        if (profile != null &&
+            profile.quality != ProfileQuality.high) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
-          _Note(text: profileInfo.label),
-          _Note(text: estimate.explanation),
           _Note(
             text:
-                'Scale was derived from your body and, where visible, the plates. '
-                'A side-on camera is required for accurate vertical tracking.',
-          ),
-          if (profile != null && profile.quality != ProfileQuality.high) ...<Widget>[
-            const SizedBox(height: AppSpacing.sm),
-            _Note(
-              text:
-                  'Your load-velocity profile is ${profile.quality.label.toLowerCase()}. '
-                  '${profile.quality.explanation}',
-              colour: AppColors.warning,
-            ),
-          ],
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            'Everything here stays on this device.',
-            style: textTheme.labelSmall,
+                'Your load-velocity profile is ${profile.quality.label.toLowerCase()}. '
+                '${profile.quality.explanation}',
+            colour: AppColors.warning,
           ),
         ],
-      ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'Everything here stays on this device.',
+          style: textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }
@@ -537,9 +519,9 @@ class _Note extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colour,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: colour),
             ),
           ),
         ],
