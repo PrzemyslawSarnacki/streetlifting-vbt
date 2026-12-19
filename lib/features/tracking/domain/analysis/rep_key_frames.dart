@@ -76,7 +76,7 @@ comparedJoints(Rep rep, RepKeyFrame frame) {
   }
   final (jointLabel, referenceLabel) = switch (rep.depth.rule) {
     DepthRule.upperArmBelowElbow => ('Shoulder', 'Elbow'),
-    DepthRule.hipCreaseBelowKnee => ('Hip', 'Knee'),
+    DepthRule.hipCreaseBelowKnee => ('Hip crease', 'Top of knee'),
     _ => ('', ''),
   };
   if (jointLabel.isEmpty) {
@@ -91,7 +91,7 @@ comparedJoints(Rep rep, RepKeyFrame frame) {
     measurement: _measurement(
       rep.depth.marginMeters,
       jointLabel,
-      referenceLabel.toLowerCase(),
+      referenceLabel[0].toLowerCase() + referenceLabel.substring(1),
     ),
   );
 }

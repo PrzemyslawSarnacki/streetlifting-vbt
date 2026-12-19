@@ -52,6 +52,16 @@ class RepJudge {
   /// Why a depth measured within its error of the line is not called.
   static const String closeCallNote = 'Too close to call from this video.';
 
+  /// Length of the judged bone when it lies flat to the camera (short-edge units): the
+  /// longer side's, as turning away only ever shortens a bone.
+  double? get _boneShortEdges {
+    final lengths = <double>[
+      ?_fullLengths['left bone'],
+      ?_fullLengths['right bone'],
+    ];
+    return lengths.isEmpty ? null : lengths.reduce(math.max);
+  }
+
   /// Length of the upper arm when it lies flat to the camera (short-edge units), for
   /// measuring a dip on the athlete's outline; `null` for other rules, or when the arm
   /// was never seen whole.
@@ -142,6 +152,7 @@ class RepJudge {
         bottomPose: pose,
         geometry: geometry,
         scaleMetersPerShortEdge: metersPerShortEdge,
+        boneShortEdges: _boneShortEdges,
       );
       if (skeleton == _Skeleton.believable) {
         final judgement = judgeOf(pose);
@@ -537,6 +548,7 @@ class RepJudge {
     bottomPose: pose,
     geometry: geometry,
     scaleMetersPerShortEdge: metersPerShortEdge,
+    boneShortEdges: _boneShortEdges,
   );
 
   List<int> _framesNear(SignalRun run, Duration from, Duration to) {

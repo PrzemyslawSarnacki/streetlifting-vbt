@@ -124,7 +124,11 @@ void main() {
       final rep = judged(DepthRule.hipCreaseBelowKnee, ms(3300));
 
       final joints = comparedJoints(rep, RepKeyFrame.bottom)!;
-      expect((joints.jointLabel, joints.referenceLabel), ('Hip', 'Knee'));
+      expect(
+        (joints.jointLabel, joints.referenceLabel),
+        ('Hip crease', 'Top of knee'),
+      );
+      expect(joints.measurement, endsWith('top of knee'));
     });
 
     test('is the top still of a lift judged at lockout', () {

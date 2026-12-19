@@ -27,11 +27,14 @@ abstract interface class DepthJudge {
   /// Judges [bottomPose] — the pose at the turnaround of the rep.
   ///
   /// [scaleMetersPerShortEdge] is the clip's calibration, so margins can be
-  /// reported in centimetres the athlete can act on.
+  /// reported in centimetres the athlete can act on. [boneShortEdges] is the length of
+  /// the judged bone when it lies flat to the camera (the thigh for a squat), for rules
+  /// that measure from a surface of the limb rather than its joints.
   DepthJudgement judge({
     required PoseFrame bottomPose,
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
+    double? boneShortEdges,
   });
 
   /// The verdict for a margin, so a margin gathered over several frames is called by the
@@ -94,6 +97,7 @@ class HipCreaseDepthJudge implements DepthJudge {
     required PoseFrame bottomPose,
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
+    double? boneShortEdges,
   }) {
     final hip = _pair(bottomPose, JointNames.leftHip, JointNames.rightHip);
     final knee = _pair(bottomPose, JointNames.leftKnee, JointNames.rightKnee);
@@ -107,22 +111,51 @@ class HipCreaseDepthJudge implements DepthJudge {
       return DepthJudgement.unknown(rule);
     }
 
-    // Short-edge units with "up" positive, matching the velocity signal.
-    final hipHeight = -geometry.vertical(hip.y);
-    final kneeHeight = -geometry.vertical(knee.y);
+    // The rule is about surfaces, not joints: the top of the thigh at the hip (the hip
+    // crease) against the top of the knee. Each lies above its joint's centre by a
+    // share of the thigh's length, more at the hip, where the thigh is thick and the
+    // ball of the femur sits deep, than at the knee. Up in the picture, since the thigh
+    // is about level at the bottom. The thigh is the one seen flat in the clip: here it
+    // may point at the camera and look short.
+    final thigh =
+        boneShortEdges ?? geometry.distance(hip.x, hip.y, knee.x, knee.y);
+    final crease = JointMark(
+      hip.x,
+      hip.y - thigh * creaseAboveHip / geometry.ySpanInShortEdges,
+    );
+    final kneeTop = JointMark(
+      knee.x,
+      knee.y - thigh * kneeTopAboveKnee / geometry.ySpanInShortEdges,
+    );
 
-    // Positive when the hip is *below* the knee.
-    final marginShortEdges = kneeHeight - hipHeight;
-    final marginMeters = marginShortEdges * scaleMetersPerShortEdge;
+    // Short-edge units with "up" positive, matching the velocity signal.
+    final creaseHeight = -geometry.vertical(crease.y);
+    final kneeTopHeight = -geometry.vertical(kneeTop.y);
+
+    // Positive when the crease is *below* the top of the knee.
+    final marginMeters =
+        (kneeTopHeight - creaseHeight) * scaleMetersPerShortEdge;
 
     return DepthJudgement(
       status: statusFor(marginMeters),
       rule: rule,
       marginMeters: marginMeters,
       confidence: confidence,
-      evidence: _evidence(bottomPose, joint: hip, reference: knee),
+      evidence: DepthEvidence(
+        at: bottomPose.timestamp,
+        joint: crease,
+        reference: kneeTop,
+      ),
     );
   }
+
+  /// How far the hip crease lies above the centre of the hip joint, and the top of the
+  /// knee above the centre of the knee, as shares of the thigh's length (hip to knee
+  /// centres) with the thigh level: about 7.5 cm and 5 cm on a 43 cm thigh, from the
+  /// depth of the femoral head under the groin and of the knee joint under the
+  /// kneecap. An athlete's own build moves each by a centimetre or two.
+  static const double creaseAboveHip = 0.17;
+  static const double kneeTopAboveKnee = 0.11;
 
   @override
   DepthStatus statusFor(double marginMeters) =>
@@ -155,6 +188,7 @@ class UpperArmDepthJudge implements DepthJudge {
     required PoseFrame bottomPose,
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
+    double? boneShortEdges,
   }) {
     final shoulder = _pair(
       bottomPose,
@@ -223,6 +257,7 @@ class LockoutDepthJudge implements DepthJudge {
     required PoseFrame bottomPose,
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
+    double? boneShortEdges,
   }) {
     // Deliberately evaluated on the *end* pose by the caller; this judge reads
     // whichever pose it is handed, so the pipeline passes the lockout frame.
@@ -310,6 +345,7 @@ class InconclusiveDepthJudge implements DepthJudge {
     required PoseFrame bottomPose,
     required FrameGeometry geometry,
     required double scaleMetersPerShortEdge,
+    double? boneShortEdges,
   }) => DepthJudgement.unknown(rule);
 
   @override
