@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../../../../core/constants/analysis_constants.dart';
 import '../../../../core/constants/tracking_constants.dart';
@@ -17,6 +18,7 @@ import '../../domain/analysis/analysis_setup.dart';
 import '../../domain/analysis/plate_reference.dart';
 import '../../domain/analysis/plate_track.dart';
 import '../../domain/analysis/analysis_result.dart';
+import '../../domain/analysis/arm_outline.dart';
 import '../../domain/analysis/body_side.dart';
 import '../../domain/analysis/camera_motion.dart';
 import '../../domain/analysis/depth_judge.dart';
@@ -35,6 +37,7 @@ import '../../domain/analysis/tracking_signal.dart';
 import '../../domain/analysis/tracking_strategy.dart';
 import '../../domain/analysis/video_frame.dart';
 import '../../domain/analysis/video_frame_source.dart';
+import '../../domain/person_segmenter.dart';
 import '../../domain/pose_estimator.dart';
 
 /// The on-device analysis pipeline.
@@ -73,6 +76,9 @@ import '../../domain/pose_estimator.dart';
 ///   repetition in it.
 /// * [AnalysisSucceeded] with reps — real measurements, plus warnings when the
 ///   measurement was hard (low coverage, discarded glitches).
+/// The frame of [clip] at [at] (file time) as a JPEG, or `null` when it cannot be read.
+typedef StillReader = Future<Uint8List?> Function(VideoClip clip, Duration at);
+
 class LocalAnalysisPipeline implements AnalysisPipeline {
   LocalAnalysisPipeline({
     required VideoFrameSource frameSource,
@@ -80,7 +86,11 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
     required PlateDetector plateDetector,
     RepSegmenter segmenter = AmplitudeRepSegmenter.instance,
     RepMetricsCalculator metricsCalculator = const RepMetricsCalculator(),
+    PersonSegmenter? personSegmenter,
+    StillReader? stillAt,
   }) : _frameSource = frameSource,
+       _personSegmenter = personSegmenter,
+       _stillAt = stillAt,
        _poseEstimator = poseEstimator,
        _plateDetector = plateDetector,
        _segmenter = segmenter,
@@ -91,6 +101,10 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
   final PlateDetector _plateDetector;
   final RepSegmenter _segmenter;
   final RepMetricsCalculator _metricsCalculator;
+
+  /// With [_stillAt], judges a dip on the athlete's outline; see [_onOutline].
+  final PersonSegmenter? _personSegmenter;
+  final StillReader? _stillAt;
 
   @override
   String get backendName =>
@@ -427,7 +441,146 @@ class LocalAnalysisPipeline implements AnalysisPipeline {
       return;
     }
 
-    yield AnalysisSucceeded(measured);
+    yield AnalysisSucceeded(
+      await _onOutline(
+        measured,
+        judge: RepJudge(
+          depthJudge: depthJudgeFor(
+            profile.depthRule,
+            dipStandard: request.dipDepthStandard,
+          ),
+          movement: profile.movement,
+          geometry: geometry,
+          metersPerShortEdge: measured.calibration.metersPerShortEdge,
+          poses: <PoseFrame?>[for (final item in evidence) item.pose],
+          plates: <PlateDetection?>[for (final item in evidence) item.plate],
+          judgeDepthAtLockout: profile.judgeDepthAtLockout,
+        ),
+      ),
+    );
+  }
+
+  /// [result] with each dip's depth judged again on the athlete's outline.
+  ///
+  /// At the bottom of a dip seen from the side the arm folds over the body and pose
+  /// models guess the shoulder, often well inside the torso; the picture's outline stays
+  /// sharp, and it is what a judge looks at. A few frames around each rep's bottom are
+  /// segmented, the tops of the elbow and the shoulder found on each (`armTops`), and
+  /// the deepest decides, with its two tops as the lines on the rep's still. A rep keeps
+  /// its verdict from the joints when fewer than two of its frames show the arm whole,
+  /// since a single mask can lose a limb.
+  Future<AnalysisResult> _onOutline(
+    AnalysisResult result, {
+    required RepJudge judge,
+  }) async {
+    final segmenter = _personSegmenter;
+    final stillAt = _stillAt;
+    final arm = judge.upperArmShortEdges;
+    if (segmenter == null || stillAt == null || arm == null) {
+      return result;
+    }
+    final clip = result.clip;
+    final reps = <Rep>[];
+    var changed = false;
+    for (final rep in result.reps) {
+      final evidence = rep.depth.evidence;
+      if (rep.depth.rule != DepthRule.upperArmBelowElbow || evidence == null) {
+        reps.add(rep);
+        continue;
+      }
+      final bottom = clip.trimStart + evidence.at;
+      DepthJudgement? best;
+      var seen = 0;
+      for (final pose in _posesAround(judge.poses, bottom)) {
+        final joints = _armJoints(pose);
+        if (joints == null) {
+          continue;
+        }
+        final jpeg = await stillAt(clip, pose.timestamp);
+        final mask = jpeg == null ? null : await segmenter.segment(jpeg);
+        final tops = mask == null
+            ? null
+            : armTops(
+                mask: mask,
+                elbow: joints.elbow,
+                shoulder: joints.shoulder,
+                wristY: joints.wristY,
+                upperArmShortEdges: arm,
+              );
+        if (tops == null) {
+          continue;
+        }
+        seen++;
+        final judged = judge.fromOutline(rep.depth, pose, tops);
+        if (best == null || judged.marginMeters > best.marginMeters) {
+          best = judged;
+        }
+      }
+      if (best == null || seen < _minimumOutlineFrames) {
+        reps.add(rep);
+        continue;
+      }
+      changed = true;
+      reps.add(rep.copyWith(depth: best.withEvidenceShiftedBy(clip.trimStart)));
+    }
+    return changed ? result.copyWith(reps: reps) : result;
+  }
+
+  /// Frames looked at around a dip's bottom, either side of it.
+  static const List<int> _outlineFrameSteps = <int>[-4, -2, 0, 2, 4];
+
+  /// Frames that must show the arm whole before the outline decides a rep.
+  static const int _minimumOutlineFrames = 2;
+
+  /// Poses of the frames at [_outlineFrameSteps] from the one nearest [bottom].
+  static List<PoseFrame> _posesAround(List<PoseFrame?> poses, Duration bottom) {
+    int? nearest;
+    var gap = const Duration(days: 1);
+    for (var i = 0; i < poses.length; i++) {
+      final pose = poses[i];
+      if (pose == null) continue;
+      final d = (pose.timestamp - bottom).abs();
+      if (d < gap) {
+        gap = d;
+        nearest = i;
+      }
+    }
+    if (nearest == null) {
+      return const <PoseFrame>[];
+    }
+    return <PoseFrame>[
+      for (final step in _outlineFrameSteps)
+        if (nearest + step >= 0 && nearest + step < poses.length)
+          ?poses[nearest + step],
+    ];
+  }
+
+  /// Elbow, shoulder and wrist height on the side seen, for finding the arm on the
+  /// outline; `null` without a confident elbow and shoulder.
+  static ({JointMark elbow, JointMark shoulder, double wristY})? _armJoints(
+    PoseFrame pose,
+  ) {
+    for (final side in const <String>['right', 'left']) {
+      final elbow = pose.jointNamed('${side}_elbow');
+      final shoulder = pose.jointNamed('${side}_shoulder');
+      if (elbow == null ||
+          shoulder == null ||
+          math.min(elbow.confidence, shoulder.confidence) <
+              DepthTolerances.minimumJudgeConfidence) {
+        continue;
+      }
+      final wrist = pose.jointNamed('${side}_wrist');
+      return (
+        elbow: JointMark(elbow.x, elbow.y),
+        shoulder: JointMark(shoulder.x, shoulder.y),
+        wristY:
+            wrist != null &&
+                wrist.confidence >= DepthTolerances.minimumJudgeConfidence
+            ? wrist.y
+            : elbow.y,
+      );
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------

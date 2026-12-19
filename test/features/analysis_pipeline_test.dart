@@ -8,6 +8,7 @@ import 'package:lift_judge/features/tracking/data/pipeline/local_analysis_pipeli
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_pipeline.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_result.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/analysis_setup.dart';
+import 'package:lift_judge/features/tracking/domain/analysis/arm_outline.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/frame_evidence_cache.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/gray_image.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/plate_reference.dart';
@@ -16,6 +17,7 @@ import 'package:lift_judge/features/tracking/domain/analysis/scale_calibration.d
 import 'package:lift_judge/features/tracking/domain/analysis/tracked_point.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/video_frame.dart';
 import 'package:lift_judge/features/tracking/domain/analysis/video_frame_source.dart';
+import 'package:lift_judge/features/tracking/domain/person_segmenter.dart';
 import 'package:lift_judge/features/tracking/domain/pose_estimator.dart';
 
 import '../support/signal_fixtures.dart';
@@ -756,4 +758,123 @@ void main() {
       expect(result.reps.every((rep) => rep.depth.isInconclusive), isTrue);
     });
   });
+
+  group('dip judged on the outline', () {
+    Future<AnalysisResult> analyse({required bool withOutline}) async {
+      final pipeline = LocalAnalysisPipeline(
+        frameSource: FakeFrameSource(),
+        poseEstimator: _DipPoseEstimator(),
+        plateDetector: const FixedPlateDetector(),
+        personSegmenter: withOutline ? _DipOutline() : null,
+        stillAt: withOutline ? (clip, at) async => Uint8List(1) : null,
+      );
+      late AnalysisProgress last;
+      await for (final event in pipeline.analyse(
+        AnalysisRequest(
+          clip: buildVideoClip(frameRate: 30, duration: const Duration(seconds: 7)),
+          exercise: _dip,
+          athleteHeightMeters: 1.75,
+        ),
+      )) {
+        last = event;
+      }
+      return resultOf(last);
+    }
+
+    test('passes a dip the outline shows deep though the joints do not', () async {
+      final joints = await analyse(withOutline: false);
+      final outline = await analyse(withOutline: true);
+
+      expect(joints.reps, isNotEmpty);
+      expect(joints.reps.every((rep) => rep.depth.isPassed), isFalse);
+      expect(outline.reps.length, joints.reps.length);
+      for (final rep in outline.reps) {
+        expect(rep.depth.isPassed, isTrue);
+        final evidence = rep.depth.evidence!;
+        // The lines are the outline's: the shoulder's top below the elbow's.
+        expect(evidence.joint!.y, greaterThan(evidence.reference!.y));
+        expect(evidence.reference!.y * 320, closeTo(118, 1));
+        expect(evidence.at, greaterThanOrEqualTo(rep.startOffset));
+        expect(evidence.at, lessThanOrEqualTo(rep.endOffset));
+      }
+    });
+  });
+}
+
+const Exercise _dip = Exercise(
+  id: 'streetlifting-weighted-dip',
+  name: 'Weighted Dip',
+  category: ExerciseCategory.streetlifting,
+  movement: MovementPattern.dip,
+  equipment: Equipment.bodyweight,
+  loadingMode: LoadingMode.addedWeight,
+  depthRule: DepthRule.upperArmBelowElbow,
+  expectedRomMeters: 0.35,
+);
+
+/// A dip from the side: the hands stay on the bars and the elbows level, the body
+/// sinks until the pose model's shoulder is just above the elbow, so the joints alone
+/// do not pass it.
+class _DipPoseEstimator implements PoseEstimator {
+  bool _ready = false;
+
+  @override
+  String get name => 'fake dip';
+
+  @override
+  bool get isReady => _ready;
+
+  @override
+  Future<void> initialize() async => _ready = true;
+
+  @override
+  Future<PoseFrame?> detect(VideoFrame frame) async {
+    final seconds = frame.timestamp.inMicroseconds / Duration.microsecondsPerSecond;
+    final phase = (seconds % 3) / 3;
+    final depth = 0.14 * (0.5 - 0.5 * math.cos(2 * math.pi * phase));
+    Joint joint(String name, double x, double y) =>
+        Joint(name: name, x: x, y: y, confidence: 0.95);
+    return PoseFrame(
+      timestamp: frame.timestamp,
+      joints: <Joint>[
+        joint(JointNames.rightShoulder, 0.70, 0.24 + depth),
+        joint(JointNames.rightElbow, 0.25, 0.40),
+        joint(JointNames.rightWrist, 0.25, 0.55),
+        joint(JointNames.rightHip, 0.70, 0.50 + depth),
+        joint(JointNames.rightKnee, 0.70, 0.70 + depth),
+      ],
+    );
+  }
+
+  @override
+  Future<void> dispose() async => _ready = false;
+}
+
+/// The athlete's outline at the bottom, 180 × 320 like the frames: a forearm on the
+/// hands and an upper arm whose top edge falls from the elbow (y 118) towards the
+/// shoulder, so the shoulder's top is below the elbow's.
+class _DipOutline implements PersonSegmenter {
+  @override
+  Future<PersonMask?> segment(Uint8List jpeg) async {
+    const width = 180, height = 320;
+    final values = List<double>.filled(width * height, 0);
+    void fill(int x0, int x1, int y0, int y1) {
+      for (var y = y0; y < y1; y++) {
+        for (var x = x0; x < x1; x++) {
+          values[y * width + x] = 1;
+        }
+      }
+    }
+
+    fill(35, 56, 128, 176);
+    for (var x = 35; x < 175; x++) {
+      final top = 118 + ((x - 35) * 0.15).round();
+      fill(x, x + 1, top, top + 30);
+    }
+    fill(56, 175, 150, 320);
+    return PersonMask(width: width, height: height, confidences: values);
+  }
+
+  @override
+  Future<void> dispose() async {}
 }

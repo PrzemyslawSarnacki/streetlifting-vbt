@@ -49,6 +49,48 @@ class RepJudge {
   // Depth
   // ---------------------------------------------------------------------------
 
+  /// Length of the upper arm when it lies flat to the camera (short-edge units), for
+  /// measuring a dip on the athlete's outline; `null` for other rules, or when the arm
+  /// was never seen whole.
+  double? get upperArmShortEdges {
+    if (depthJudge.rule != DepthRule.upperArmBelowElbow) {
+      return null;
+    }
+    final lengths = <double>[
+      ?_fullLengths['left bone'],
+      ?_fullLengths['right bone'],
+    ];
+    return lengths.isEmpty ? null : lengths.reduce(math.max);
+  }
+
+  /// [measured] decided again on the outline of the frame of [pose]: from the tops of
+  /// the elbow and the shoulder a judge would compare, instead of the joints a pose
+  /// model guessed. See `armTops`.
+  DepthJudgement fromOutline(
+    DepthJudgement measured,
+    PoseFrame pose,
+    ({JointMark elbowTop, JointMark shoulderTop}) tops,
+  ) {
+    final marginMeters =
+        (geometry.vertical(tops.shoulderTop.y) -
+            geometry.vertical(tops.elbowTop.y)) *
+        metersPerShortEdge;
+    return DepthJudgement(
+      status: depthJudge.statusFor(marginMeters),
+      rule: depthJudge.rule,
+      marginMeters: marginMeters,
+      confidence: math.max(
+        measured.confidence,
+        DepthTolerances.minimumJudgeConfidence,
+      ),
+      evidence: DepthEvidence(
+        at: pose.timestamp,
+        joint: tops.shoulderTop,
+        reference: tops.elbowTop,
+      ),
+    );
+  }
+
   DepthJudgement depth(SignalRun run, RepSegment segment) {
     final rule = depthJudge.rule;
     final unseeable = switch (rule) {

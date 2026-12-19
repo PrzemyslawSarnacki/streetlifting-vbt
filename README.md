@@ -312,8 +312,11 @@ Deliberately not delivered, and why:
 * **Replacing the recording with the trimmed video.** The trim inside the app stays metadata, so
   undoing it is instant. *Save trimmed video* writes a separate copy to the gallery.
 
-`google_mlkit_pose_detection` is the only inference dependency actually called. `tflite_flutter`
-is declared for a future custom model and is never invoked. `ffmpeg_kit_flutter_new` is used
+`google_mlkit_pose_detection` finds the joints. `tflite_flutter` runs MediaPipe's multiclass
+selfie segmentation model on a few stills around the bottom of each dip, so depth is judged on
+the athlete's outline, where the pose model has to guess the hidden shoulder. The model is not
+committed: `tool/bootstrap.sh` downloads it to `assets/models/`, and without it dips are judged
+from the joints alone. `ffmpeg_kit_flutter_new` is used
 for frame extraction and, behind `ENABLE_FFMPEG_EXPORT`, for burning the bar path into an
 exported video. It also writes the copy for *Save trimmed video*, which `gal` adds to the gallery.
 

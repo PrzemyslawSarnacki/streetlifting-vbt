@@ -15,6 +15,7 @@ import '../data/ffmpeg_poster_frame_service.dart';
 import '../data/ffmpeg_video_frame_source.dart';
 import '../data/ffmpeg_video_trimming_service.dart';
 import '../data/gal_video_gallery_service.dart';
+import '../data/tflite_person_segmenter.dart';
 import '../data/mlkit_pose_estimator.dart';
 import '../data/mock_pose_estimator.dart';
 import '../data/pipeline/local_analysis_pipeline.dart';
@@ -23,6 +24,7 @@ import '../domain/analysis/analysis_pipeline.dart';
 import '../domain/analysis/tracked_point.dart';
 import '../domain/analysis/video_frame_source.dart';
 import '../domain/media_picker_service.dart';
+import '../domain/person_segmenter.dart';
 import '../domain/pose_estimator.dart';
 import '../domain/poster_frame_service.dart';
 import '../domain/usecases/clip_use_cases.dart';
@@ -241,10 +243,30 @@ const Duration _stillRetention = Duration(minutes: 5);
 /// A single instance is shared per scope; the pipeline is stateless between runs
 /// (all temporal state lives in the per-run tracker), which is what makes
 /// cancelling and restarting an analysis safe.
-final analysisPipelineProvider = Provider<AnalysisPipeline>(
-  (ref) => LocalAnalysisPipeline(
+final analysisPipelineProvider = Provider<AnalysisPipeline>((ref) {
+  final stills = ref.watch(posterFrameServiceProvider);
+  final storage = ref.watch(videoStorageProvider);
+  return LocalAnalysisPipeline(
     frameSource: ref.watch(videoFrameSourceProvider),
     poseEstimator: ref.watch(poseEstimatorProvider),
     plateDetector: ref.watch(plateDetectorProvider),
-  ),
-);
+    personSegmenter: ref.watch(personSegmenterProvider),
+    stillAt: stills.isAvailable
+        ? (clip, at) async => stills.extract(
+            absolutePath: (await storage.resolve(clip.relativePath)).path,
+            at: at,
+          )
+        : null,
+  );
+});
+
+/// Finds the athlete's outline on a still, for judging a dip on it.
+final personSegmenterProvider = Provider<PersonSegmenter?>((ref) {
+  final settings = ref.watch(appSettingsProvider).value;
+  if ((settings?.poseEngine ?? PoseEngineKind.mlKit) != PoseEngineKind.mlKit) {
+    return null;
+  }
+  final segmenter = TflitePersonSegmenter(logger: ref.watch(appLoggerProvider));
+  ref.onDispose(segmenter.dispose);
+  return segmenter;
+});

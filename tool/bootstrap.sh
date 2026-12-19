@@ -118,6 +118,18 @@ configure_ios_permissions() {
 configure_android_permissions
 configure_ios_permissions
 
+# ---------------------------------------------------------------------------
+# Person segmentation model, used to judge a dip on the athlete's outline
+# (TflitePersonSegmenter). Model files are not committed; without this one the
+# app judges dips from the pose joints alone.
+# ---------------------------------------------------------------------------
+SEGMENTATION_MODEL="assets/models/selfie_multiclass_256x256.tflite"
+if [[ ! -f "$SEGMENTATION_MODEL" ]]; then
+  echo "==> Downloading the person segmentation model"
+  curl -fsSL -o "$SEGMENTATION_MODEL" \
+    "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite"
+fi
+
 echo "==> Resolving Dart dependencies"
 flutter pub get
 
