@@ -134,21 +134,22 @@ class RepVerdictStrip extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    return SizedBox(
-      height: 62,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.zero,
-        itemCount: reps.length,
-        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, index) {
-          final rep = reps[index];
-          return RepDepthChip(
-            rep: rep,
-            isActive: index == activeRepIndex,
-            onTap: onRepTap == null ? null : () => onRepTap!(rep),
-          );
-        },
+    // Sized by its chips rather than a fixed height, which a larger system font
+    // overflows.
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final (index, rep) in reps.indexed) ...<Widget>[
+            if (index > 0) const SizedBox(width: AppSpacing.sm),
+            RepDepthChip(
+              rep: rep,
+              isActive: index == activeRepIndex,
+              onTap: onRepTap == null ? null : () => onRepTap!(rep),
+            ),
+          ],
+        ],
       ),
     );
   }
