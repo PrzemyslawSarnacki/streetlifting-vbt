@@ -131,8 +131,11 @@ void main() {
   });
 
   group('VideoClip resolution handling', () {
-    test('swaps dimensions for a 90 degree rotation', () {
-      final clip = buildClip(width: 1920, height: 1080, rotationDegrees: 90);
+    test('keeps the upright size the player reported, whatever the rotation', () {
+      // A portrait recording on the Android texture path: Media3 reports 1080x1920
+      // and the player still turns the frames by 90°. Swapping for the flag again
+      // made this clip landscape and stretched it.
+      final clip = buildClip(width: 1080, height: 1920, rotationDegrees: 90);
 
       final (width, height) = clip.displayDimensions;
 

@@ -223,7 +223,7 @@ void main() {
   });
 
   group('displayAspectRatioOf', () {
-    test('uses the coded ratio when the video is not rotated', () {
+    test('uses the reported ratio for a landscape clip', () {
       final value = VideoPlayerValue(
         duration: const Duration(seconds: 10),
         size: const Size(1920, 1080),
@@ -233,12 +233,13 @@ void main() {
       expect(displayAspectRatioOf(value), closeTo(16 / 9, 1e-6));
     });
 
-    test('swaps the ratio for a portrait clip carrying a 90° flag', () {
-      // How phones actually store a portrait recording: landscape coded frame plus a
-      // rotation flag. Ignoring the flag is what stretched the preview.
+    test('keeps a portrait clip portrait when the player still turns it', () {
+      // The Android texture path: Media3 reports the upright 1080x1920 and the
+      // plugin asks VideoPlayer to rotate the frames by 90°. Swapping for that
+      // flag produced a landscape box and a sideways-stretched picture.
       final value = VideoPlayerValue(
         duration: const Duration(seconds: 10),
-        size: const Size(1920, 1080),
+        size: const Size(1080, 1920),
         rotationCorrection: 90,
         isInitialized: true,
       );
@@ -246,26 +247,15 @@ void main() {
       expect(displayAspectRatioOf(value), closeTo(9 / 16, 1e-6));
     });
 
-    test('swaps the ratio for a 270° flag too', () {
+    test('ignores a 270° flag too', () {
       final value = VideoPlayerValue(
         duration: const Duration(seconds: 10),
-        size: const Size(1280, 720),
+        size: const Size(720, 1280),
         rotationCorrection: 270,
         isInitialized: true,
       );
 
       expect(displayAspectRatioOf(value), closeTo(720 / 1280, 1e-6));
-    });
-
-    test('a 180° flag does not change the ratio', () {
-      final value = VideoPlayerValue(
-        duration: const Duration(seconds: 10),
-        size: const Size(1920, 1080),
-        rotationCorrection: 180,
-        isInitialized: true,
-      );
-
-      expect(displayAspectRatioOf(value), closeTo(16 / 9, 1e-6));
     });
 
     test('falls back to portrait before initialisation', () {

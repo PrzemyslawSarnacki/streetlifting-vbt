@@ -111,7 +111,8 @@ class VideoClip {
 
   final int fileSizeBytes;
 
-  /// Clockwise rotation to apply for display (90/180/270 or 0).
+  /// The rotation the platform player applies to the decoded frames (90/180/270
+  /// or 0). Informational: [width] and [height] are already the upright size.
   final int rotationDegrees;
 
   /// Relative path of a still from this clip, when one has been extracted.
@@ -178,15 +179,14 @@ class VideoClip {
   bool get hasSufficientFrameRate =>
       effectiveFrameRate >= CaptureLimits.minimumFrameRate;
 
-  /// Rotation-aware display dimensions.
+  /// Display dimensions: the upright size, as the player reports it.
   ///
-  /// A phone recording portrait 1080p stores 1920x1080 plus a 90° rotation flag;
-  /// without swapping, the player letterboxes the wrong way and the guidelines
-  /// overlay is sketched against the wrong aspect ratio.
-  (int width, int height) get displayDimensions =>
-      rotationDegrees == 90 || rotationDegrees == 270
-      ? (height, width)
-      : (width, height);
+  /// Every clip's size comes from the platform player, which reports the size
+  /// after rotation on Android (Media3 swaps it, or the platform view does) and on
+  /// iOS. The rotation flag says only how the player turns the decoded frames.
+  /// Swapping again for that flag turned a portrait clip into a landscape box and
+  /// stretched the picture sideways.
+  (int width, int height) get displayDimensions => (width, height);
 
   /// Display aspect ratio, or `9 / 16` before the file has been probed.
   double get aspectRatio {

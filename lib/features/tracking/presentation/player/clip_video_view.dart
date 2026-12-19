@@ -128,8 +128,7 @@ class _ClipVideoViewState extends State<ClipVideoView> {
     // moment before initialisation, and it can be stale or wrong.
     //
     // This matters more than it looks: a texture is stretched to fill its layout box, so
-    // a box with the wrong ratio does not letterbox — it distorts. A portrait clip
-    // reported as 1920x1080 looked squashed until this read the live rotation.
+    // a box with the wrong ratio does not letterbox — it distorts.
     final ratio = controller.value.isInitialized
         ? displayAspectRatioOf(controller.value)
         : (widget.aspectRatio ?? 9 / 16);
@@ -146,23 +145,22 @@ class _ClipVideoViewState extends State<ClipVideoView> {
   }
 }
 
-/// Display aspect ratio of a player value, with rotation applied.
+/// Display aspect ratio of a player value.
 ///
-/// `VideoPlayerValue.aspectRatio` is `size.width / size.height` on the *coded* frame and
-/// ignores `rotationCorrection`, so a portrait phone video (coded 1920x1080, rotated 90°)
-/// reports 16:9 even though it renders 9:16. Swapping here is what stops the picture being
-/// stretched.
+/// The reported size is already upright on every platform this app ships on: iOS and
+/// the Android platform view swap it themselves, and on the Android texture path
+/// Media3 reports the video size after rotation. A non-zero `rotationCorrection` only
+/// tells `VideoPlayer` to turn the frames inside the box (it wraps them in a
+/// `RotatedBox`); the box itself keeps the reported ratio.
 ///
-/// Shared with the analysis pipeline so the geometry used for measurement and the box
-/// used for display can never disagree.
+/// Swapping width and height for that flag, as this once did, made the box landscape
+/// for a portrait recording and stretched the picture sideways.
 double displayAspectRatioOf(VideoPlayerValue value) {
   final size = value.size;
   if (!value.isInitialized || size.width <= 0 || size.height <= 0) {
     return 9 / 16;
   }
-  final rotation = value.rotationCorrection;
-  final isSideways = rotation == 90 || rotation == 270;
-  return isSideways ? size.height / size.width : size.width / size.height;
+  return size.width / size.height;
 }
 
 /// Internal marker so the empty state can explain a missing file specifically.
