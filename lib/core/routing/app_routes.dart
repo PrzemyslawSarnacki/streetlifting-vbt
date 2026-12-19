@@ -17,6 +17,7 @@ abstract final class AppRoutes {
   // are full-bleed: a bottom navigation bar over a live preview is exactly the
   // distraction the recording screen is designed to avoid.
   static const String record = '/record';
+  static const String liveJudge = '/live-judge';
   static const String clipDetail = '/clips/:clipId';
   static const String trimClip = '/clips/:clipId/trim';
   static const String plateMarker = '/clips/:clipId/plate';
@@ -35,6 +36,7 @@ abstract final class AppRoutes {
   static const String logName = 'log';
   static const String settingsName = 'settings';
   static const String recordName = 'record';
+  static const String liveJudgeName = 'liveJudge';
   static const String clipDetailName = 'clipDetail';
   static const String trimClipName = 'trimClip';
   static const String plateMarkerName = 'plateMarker';

@@ -13,6 +13,7 @@ import '../../features/splash/presentation/splash_screen.dart';
 import '../../features/tracking/presentation/player/clip_player_screen.dart';
 import '../../features/tracking/presentation/player/plate_marker_screen.dart';
 import '../../features/tracking/presentation/player/trim_clip_screen.dart';
+import '../../features/live_judge/presentation/live_judge_screen.dart';
 import '../../features/tracking/presentation/record/record_screen.dart';
 import '../../features/tracking/presentation/tracking_screen.dart';
 import '../config/app_config.dart';
@@ -44,6 +45,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.record,
         name: AppRoutes.recordName,
         builder: (context, state) => const RecordScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.liveJudge,
+        name: AppRoutes.liveJudgeName,
+        builder: (context, state) => const LiveJudgeScreen(),
       ),
       GoRoute(
         path: AppRoutes.clipDetail,

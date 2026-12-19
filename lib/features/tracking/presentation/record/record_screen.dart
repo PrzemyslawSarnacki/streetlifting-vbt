@@ -1,4 +1,3 @@
-import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +14,7 @@ import '../../application/capture_state.dart';
 import '../../application/clip_import_controller.dart';
 import '../../application/tracking_providers.dart';
 import 'camera_guidelines_overlay.dart';
+import 'camera_preview_surface.dart';
 import 'filming_tips_sheet.dart';
 import 'record_button.dart';
 
@@ -111,7 +111,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
       fit: StackFit.expand,
       children: <Widget>[
         if (controller != null)
-          _CameraPreviewSurface(controller: controller)
+          CameraPreviewSurface(controller: controller)
         else
           const ColoredBox(color: Colors.black),
 
@@ -171,46 +171,6 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Camera preview that fills the screen without distorting the image.
-///
-/// `CameraPreview` renders at the sensor's aspect ratio. Letting it size itself
-/// letterboxes the preview and, worse, misaligns the guidelines overlay with the
-/// real frame. `FittedBox` + `BoxFit.cover` crops instead, which is the correct
-/// behaviour for a capture surface.
-class _CameraPreviewSurface extends StatelessWidget {
-  const _CameraPreviewSurface({required this.controller});
-
-  final CameraController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final previewSize = controller.value.previewSize;
-    if (previewSize == null) {
-      return const ColoredBox(color: Colors.black);
-    }
-
-    // `previewSize` is reported in landscape orientation; swap it when the app is
-    // portrait so the crop is computed against the real display.
-    final isPortrait =
-        MediaQuery.orientationOf(context) == Orientation.portrait;
-    final width = isPortrait ? previewSize.height : previewSize.width;
-    final height = isPortrait ? previewSize.width : previewSize.height;
-
-    return ClipRect(
-      child: SizedBox.expand(
-        child: FittedBox(
-          fit: BoxFit.cover,
-          child: SizedBox(
-            width: width,
-            height: height,
-            child: CameraPreview(controller),
-          ),
-        ),
-      ),
     );
   }
 }

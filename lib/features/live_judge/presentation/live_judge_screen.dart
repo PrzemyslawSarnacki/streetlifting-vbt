@@ -1,0 +1,416 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../../../core/routing/app_routes.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/app_button.dart';
+import '../../tracking/application/capture_state.dart';
+import '../../tracking/application/tracking_providers.dart';
+import '../../tracking/presentation/record/camera_preview_surface.dart';
+import '../application/capture_live_camera.dart';
+import '../application/live_judge_controller.dart';
+import '../domain/competition_lift.dart';
+import '../domain/judge_call.dart';
+
+/// The live referee: the camera watches the lift and the phone calls it out loud.
+///
+/// Separate from recording and analysis. With the VAR on, the set is also recorded and
+/// the referee's calls are kept with the clip, to review on its player afterwards.
+class LiveJudgeScreen extends ConsumerStatefulWidget {
+  const LiveJudgeScreen({super.key});
+
+  @override
+  ConsumerState<LiveJudgeScreen> createState() => _LiveJudgeScreenState();
+}
+
+class _LiveJudgeScreenState extends ConsumerState<LiveJudgeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      ref.read(cameraCaptureControllerProvider.notifier).initialiseForLiveJudging();
+    });
+    // Nobody touches the phone during a set: it must not lock itself.
+    WakelockPlus.enable().ignore();
+  }
+
+  @override
+  void dispose() {
+    WakelockPlus.disable().ignore();
+    super.dispose();
+  }
+
+  CaptureLiveCamera get _camera => liveCameraOf(
+    ref.read(cameraCaptureControllerProvider.notifier),
+    ref.read(selectedExerciseIdProvider.notifier),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<CaptureStatus>(cameraCaptureControllerProvider, (previous, next) {
+      if (next is CaptureSaved) {
+        ref.read(cameraCaptureControllerProvider.notifier).acknowledgeSaved();
+        ref.read(liveJudgeControllerProvider.notifier).recordingSaved(next.clip.id);
+      }
+    });
+
+    final status = ref.watch(cameraCaptureControllerProvider);
+    final judge = ref.watch(liveJudgeControllerProvider);
+    final controller = ref.read(cameraCaptureControllerProvider.notifier).camera;
+    final ready = status is CaptureReady || status is CaptureRecording;
+
+    return PopScope(
+      canPop: !judge.isJudging,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (ready && controller != null)
+              CameraPreviewSurface(controller: controller)
+            else
+              const ColoredBox(color: Colors.black),
+            const _Scrims(),
+            SafeArea(
+              child: Column(
+                children: <Widget>[
+                  _TopBar(judge: judge, onClose: () => context.pop()),
+                  if (!judge.isJudging) _Setup(judge: judge),
+                  Expanded(child: Center(child: _CallBanner(call: judge.lastCall))),
+                  _Footer(
+                    status: status,
+                    judge: judge,
+                    onStart: ready ? _start : null,
+                    onStop: _stop,
+                    onRetry: () => ref
+                        .read(cameraCaptureControllerProvider.notifier)
+                        .retry(),
+                    onOpenVar: judge.savedClipId == null
+                        ? null
+                        : () => context.push(
+                            AppRoutes.clipDetailPath(judge.savedClipId!),
+                          ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _start() async {
+    HapticFeedback.mediumImpact();
+    await ref.read(liveJudgeControllerProvider.notifier).start(_camera);
+  }
+
+  Future<void> _stop() async {
+    HapticFeedback.mediumImpact();
+    await ref.read(liveJudgeControllerProvider.notifier).stop(_camera);
+  }
+}
+
+class _Scrims extends StatelessWidget {
+  const _Scrims();
+
+  @override
+  Widget build(BuildContext context) {
+    return const IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[
+              Color(0xCC000000),
+              Color(0x00000000),
+              Color(0x00000000),
+              Color(0xCC000000),
+            ],
+            stops: <double>[0, 0.3, 0.6, 1],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends ConsumerWidget {
+  const _TopBar({required this.judge, required this.onClose});
+
+  final LiveJudgeState judge;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(liveJudgeControllerProvider.notifier);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      child: Row(
+        children: <Widget>[
+          IconButton(
+            onPressed: judge.isJudging ? null : onClose,
+            icon: const Icon(Icons.close_rounded, color: Colors.white),
+            tooltip: 'Close',
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              judge.isJudging
+                  ? '${judge.lift.label} · ${judge.mode.label}'
+                  : 'Live referee',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (judge.isJudging && judge.saveVar)
+            const _Badge(label: 'REC', color: AppColors.danger),
+          IconButton(
+            onPressed: () => notifier.setVoice(!judge.voiceOn),
+            icon: Icon(
+              judge.voiceOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              color: Colors.white,
+            ),
+            tooltip: judge.voiceOn ? 'Mute the referee' : 'Unmute the referee',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 2),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+}
+
+/// Lift, judging mode and VAR, chosen before the set.
+class _Setup extends ConsumerWidget {
+  const _Setup({required this.judge});
+
+  final LiveJudgeState judge;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(liveJudgeControllerProvider.notifier);
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: <Widget>[
+              for (final lift in CompetitionLift.values)
+                ChoiceChip(
+                  label: Text(lift.label),
+                  selected: judge.lift == lift,
+                  onSelected: (_) => notifier.selectLift(lift),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: <Widget>[
+              SegmentedButton<JudgingMode>(
+                segments: <ButtonSegment<JudgingMode>>[
+                  for (final mode in JudgingMode.values)
+                    ButtonSegment<JudgingMode>(value: mode, label: Text(mode.label)),
+                ],
+                selected: <JudgingMode>{judge.mode},
+                onSelectionChanged: (selection) =>
+                    notifier.selectMode(selection.first),
+                showSelectedIcon: false,
+              ),
+              const Spacer(),
+              const Text('VAR', style: TextStyle(color: Colors.white)),
+              Switch(
+                value: judge.saveVar,
+                onChanged: notifier.setSaveVar,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '${judge.lift.filmingTip} ${judge.lift.rulebook}',
+            style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+          ),
+          if (judge.saveVar)
+            Text(
+              'The set is recorded with the calls, to review on the clip.',
+              style: textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The last call, big enough to read from the bar.
+class _CallBanner extends StatelessWidget {
+  const _CallBanner({required this.call});
+
+  final JudgeCall? call;
+
+  @override
+  Widget build(BuildContext context) {
+    final call = this.call;
+    if (call == null) {
+      return const SizedBox.shrink();
+    }
+    final color = switch (call.isGood) {
+      true => AppColors.success,
+      false => AppColors.danger,
+      null => Colors.white,
+    };
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 150),
+      child: Text(
+        call.text.toUpperCase(),
+        key: ValueKey<Duration>(call.at),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: color,
+          fontSize: 52,
+          fontWeight: FontWeight.w900,
+          height: 1.05,
+          shadows: const <Shadow>[Shadow(blurRadius: 12)],
+        ),
+      ),
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  const _Footer({
+    required this.status,
+    required this.judge,
+    required this.onStart,
+    required this.onStop,
+    required this.onRetry,
+    required this.onOpenVar,
+  });
+
+  final CaptureStatus status;
+  final LiveJudgeState judge;
+  final VoidCallback? onStart;
+  final VoidCallback onStop;
+  final VoidCallback onRetry;
+  final VoidCallback? onOpenVar;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final white = textTheme.bodyMedium?.copyWith(color: Colors.white);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (judge.isJudging) ...<Widget>[
+            Text(
+              judge.prompt,
+              style: textTheme.titleMedium?.copyWith(color: Colors.white),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              <String>[
+                if (judge.mode == JudgingMode.reps) 'Count ${judge.count}',
+                '${judge.goodReps} good · ${judge.noReps} no',
+                '${judge.framesPerSecond.round()} fps',
+                if (judge.lift.isBarbell)
+                  judge.seesPlate ? 'plate tracked' : 'no plate',
+              ].join('   '),
+              style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
+          if (judge.error case final error?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: Text(error, style: white?.copyWith(color: AppColors.danger)),
+            ),
+          ...switch (status) {
+            CaptureFailed() => <Widget>[
+              Text('The camera could not open.', style: white),
+              const SizedBox(height: AppSpacing.sm),
+              AppButton(label: 'Try again', onPressed: onRetry),
+            ],
+            CaptureSaving() => <Widget>[
+              const CircularProgressIndicator(),
+              const SizedBox(height: AppSpacing.sm),
+              Text('Saving the VAR…', style: white),
+            ],
+            CaptureInitialising() || CaptureSaved() => <Widget>[
+              const CircularProgressIndicator(),
+            ],
+            _ => <Widget>[
+              if (judge.isJudging)
+                AppButton(
+                  label: judge.saveVar ? 'Stop and save' : 'Stop',
+                  icon: Icons.stop_rounded,
+                  tone: AppButtonTone.tonal,
+                  onPressed: onStop,
+                )
+              else ...<Widget>[
+                if (onOpenVar != null) ...<Widget>[
+                  AppButton(
+                    label: 'Open the VAR',
+                    icon: Icons.slow_motion_video_rounded,
+                    tone: AppButtonTone.outline,
+                    onPressed: onOpenVar,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
+                AppButton(
+                  label: 'Start judging',
+                  icon: Icons.sports_rounded,
+                  onPressed: onStart,
+                ),
+              ],
+            ],
+          },
+        ],
+      ),
+    );
+  }
+}

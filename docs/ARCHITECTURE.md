@@ -108,8 +108,8 @@ JsonKeyValueStore (contract)
 * Reads normalise Hive's `Map<dynamic, dynamic>` results before handing them to entities.
 * `json_reader.dart` supplies typed, fallback-first accessors, so schema drift degrades instead of crashing.
 * Box names live in `HiveBoxes`; entity ids are document keys (`exercise.id`, `liftSet.id`).
-  Seven boxes: `exercises`, `lift_sets`, `sessions`, `user_profiles`, `settings`,
-  `video_clips`, `velocity_profiles`.
+  Eight boxes: `exercises`, `lift_sets`, `sessions`, `user_profiles`, `settings`,
+  `video_clips`, `velocity_profiles`, `judge_logs` (the live referee's calls, keyed by clip id).
 * When query volume grows, the repository implementation changes (index boxes, Isar, Drift) without touching features.
 * `LiftSetRepository` additionally exposes `getForExercise`, `query` and `countMatching`
   so filtering happens behind the contract rather than in widgets.
@@ -457,6 +457,46 @@ a bar that sinks during a grind is one rep with a fault, not two reps.
 Velocity is then displacement ÷ time over the concentric phase, without the time spent
 standing still; peak velocity is the 95th percentile of the smoothed velocity samples,
 because a raw maximum is a single-sample outlier.
+
+## The live referee (`features/live_judge`)
+
+A separate function from recording and analysis: the camera watches the lift and the phone
+calls it out loud, as a referee would. Nothing it does goes into the rep analysis.
+
+```
+camera frame (NV21 / BGRA, 720p30)
+  └─ newest frame when free, at most ~15/s ── others dropped
+       ├─ ML Kit pose, stream mode ─────────────┐
+       └─ rim search in an isolate (bar lifts) ─┤→ LivePlateTracker
+                                                 ↓
+                         LiveReferee.observe(pose, plate) → JudgeCall[]
+                                                 ↓
+                 text to speech · on-screen call · JudgeLog (the VAR)
+```
+
+* **`LiveReferee`** is pure Dart, fed one frame at a time, so it is tested with synthetic
+  athletes and replayed on the example clips (`tool/live_judge_replay.dart`). It calls the
+  same at 8, 10 and 15 frames a second.
+* **Commands.** Dips and pull-ups follow ISF streetlifting: *Start!* once still in the
+  start position, *Finish!* once still at the end; for a set (*Reps*), the count at each
+  lockout, a fault repeating the previous count (*"Two! Angle!"*). Squat and bench use the
+  powerlifting commands (*Squat!/Rack!*, *Start!/Press!/Rack!*). The muscle-up, not an ISF
+  lift, is judged like a pull-up that must finish locked out above the bar.
+* **Units.** Coordinates are pixels over the frame's long side on both axes, so angles are
+  true. Distances are in *rulers*: the torso, or the plate's diameter on bar lifts.
+* **Depth from the raw pose, travel from a smoothed one.** Smoothing helps decide when the
+  athlete is still, but would average a single bottom frame away; depth needs no smoothing,
+  only a guard against a skeleton that jumped.
+* **The plate leads bar lifts.** A lying athlete's pose is unreliable and the rack hides the
+  squatter's hips, so bench and squat follow the plate (the same rim search as offline) and
+  bench drops the arm checks while the plate is tracked.
+* **Jitter makes no rep.** A movement that missed the target and was either short or quick
+  is ignored, not judged.
+* **VAR.** With it on, the camera records while judging and the calls are timed from the
+  recording's start, so the clip player's VAR panel seeks to each call. Deleting the clip
+  deletes its calls.
+* **Camera.** The record screen's controller opens a lighter profile (720p at 30 fps) for
+  the referee: every streamed frame is copied into Dart, and 1080p60 would mostly be dropped.
 
 ## The analysis layer: profiles, RPE and export
 

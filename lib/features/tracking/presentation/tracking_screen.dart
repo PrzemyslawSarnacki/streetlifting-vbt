@@ -80,6 +80,13 @@ class TrackingScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           AppButton(
+            label: 'Live referee',
+            icon: Icons.record_voice_over_rounded,
+            tone: AppButtonTone.outline,
+            onPressed: () => context.push(AppRoutes.liveJudge),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          AppButton(
             label: isImporting ? 'Importing…' : 'Import from gallery',
             icon: Icons.photo_library_rounded,
             tone: AppButtonTone.outline,

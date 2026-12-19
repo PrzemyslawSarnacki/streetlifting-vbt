@@ -10,6 +10,7 @@ abstract final class HiveBoxes {
   static const String settings = 'settings';
   static const String videoClips = 'video_clips';
   static const String velocityProfiles = 'velocity_profiles';
+  static const String judgeLogs = 'judge_logs';
 
   static const List<String> all = <String>[
     exercises,
@@ -19,6 +20,7 @@ abstract final class HiveBoxes {
     settings,
     videoClips,
     velocityProfiles,
+    judgeLogs,
   ];
 }
 

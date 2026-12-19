@@ -39,6 +39,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Rep judging** | Squat hip-vs-knee or dip shoulder-vs-elbow depth, lockout, and no downward movement, each with its reason |
 | **Path overlay** | Movement path drawn on the video, coloured by velocity zone |
 | **Auto-trim** | Finds the reps in a quick first pass and cuts the clip to them before the analysis (setting-controlled), 1.5 s lead-in / 1.0 s lead-out. Then waits, so the trimmed video can be checked, saved, adjusted or undone |
+| **Live referee** | Judges while you lift and calls it out loud: competition squat, bench, dip, pull-up and muscle-up, a single attempt or a counted set. Optional VAR records the set with the calls, to review on the clip |
 | **Save trimmed video** | Writes the trimmed part to the phone's gallery, without re-encoding in the normal case. The full recording stays in the app |
 | **Fine-tune** | Draggable two-handle timeline with a **live frame preview while dragging**, one-frame nudge buttons, "use detected set", frame-snapped, non-destructive |
 | **Configurable dip standard** | Upper-arm-parallel or shoulder-below-elbow, persisted in settings |
@@ -63,7 +64,7 @@ teaches the one thing the app cannot correct — how to film.
 | **Onboarding teaches filming** | Side-vs-front diagram plus the three setup rules, before any numbers are shown |
 | **RPE preferences** | Estimation can be switched off entirely; reps-in-reserve is independently toggleable |
 | **Repository decode cache** | `LiftSet` rows are decoded once per change instead of once per read, with count-based invalidation for out-of-band writes |
-| Tests | 535 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, set finding, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity |
+| Tests | 567 tests: entities, segmentation, velocity math, calibration, tracking, depth, auto-trim, persistence, pipeline, RPE model, profile fitting, queries, exports, per-movement config, trim-offset rebasing, set finding, plate grouping, rescaling, pre-run setup, assumed scale, plate fallback, manual plate regions, plate-only velocity, live referee (all five lifts, both modes), live camera geometry |
 
 See [Roadmap](#roadmap) for what is deliberately left for a later phase.
 

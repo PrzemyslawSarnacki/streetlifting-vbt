@@ -50,6 +50,11 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
   bool _disposed = false;
   int _actualFrameRate = 0;
 
+  /// Set by the live referee before [initialise]: 720p at 30 fps, whatever the
+  /// settings say. Every frame of the image stream crosses from the platform to Dart,
+  /// and at 1080p60 that is 180 MB a second the referee would mostly drop.
+  bool _forLiveJudging = false;
+
   /// Exposed for the preview widget only; no other layer needs it.
   CameraController? get camera => _camera;
 
@@ -68,6 +73,12 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
   // ---------------------------------------------------------------------------
   // Initialisation
   // ---------------------------------------------------------------------------
+
+  /// Opens the camera for the live referee: a lighter profile, frames available.
+  Future<void> initialiseForLiveJudging() {
+    _forLiveJudging = true;
+    return initialise();
+  }
 
   /// Opens the camera. Safe to call repeatedly; a no-op while already open.
   Future<void> initialise() async {
@@ -94,9 +105,14 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
       }
 
       final settings = ref.read(appSettingsProvider).value;
-      final requestedFps = _requestedFrameRate(settings?.effectiveFrameRate);
+      final requestedFps = _forLiveJudging
+          ? CaptureLimits.fallbackFrameRate
+          : _requestedFrameRate(settings?.effectiveFrameRate);
       final ladder = CaptureProfileResolver.fallbackLadder(
         requestedFrameRate: requestedFps,
+        preferredShortEdgePx: _forLiveJudging
+            ? 720
+            : CaptureLimits.preferredShortEdgePx,
       );
 
       final opened = await _openFirstWorkingCamera(description, ladder);
@@ -145,7 +161,11 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
         _presetFor(profile.shortEdgePx),
         enableAudio: AppConfig.captureAudio,
         fps: profile.frameRate,
-        imageFormatGroup: ImageFormatGroup.yuv420,
+        // The formats ML Kit reads straight from the camera's buffer: NV21 on
+        // Android, BGRA on iOS. Only the image stream uses them; recording does not.
+        imageFormatGroup: Platform.isIOS
+            ? ImageFormatGroup.bgra8888
+            : ImageFormatGroup.nv21,
       );
 
       try {
@@ -220,8 +240,40 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
   // Recording
   // ---------------------------------------------------------------------------
 
+  /// Streams preview frames to [onFrame] without recording.
+  Future<void> startFrames(void Function(CameraImage image) onFrame) async {
+    final controller = _camera;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        controller.value.isStreamingImages) {
+      return;
+    }
+    try {
+      await controller.startImageStream(onFrame);
+    } catch (error) {
+      _logWarning('Could not stream camera frames: $error');
+    }
+  }
+
+  /// Stops the frames started by [startFrames] or [startRecording].
+  Future<void> stopFrames() async {
+    final controller = _camera;
+    if (controller == null || !controller.value.isStreamingImages) {
+      return;
+    }
+    try {
+      await controller.stopImageStream();
+    } catch (error) {
+      _logWarning('Could not stop the camera frames: $error');
+    }
+  }
+
   /// Starts a recording. No-op when the camera is not ready.
-  Future<void> startRecording() async {
+  ///
+  /// With [onFrame], the frames being recorded are also handed to it.
+  Future<void> startRecording({
+    void Function(CameraImage image)? onFrame,
+  }) async {
     final controller = _camera;
     if (controller == null ||
         !controller.value.isInitialized ||
@@ -231,7 +283,11 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
     }
 
     try {
-      await controller.startVideoRecording();
+      if (onFrame != null) {
+        // The recording brings its own stream; a running one would refuse it.
+        await stopFrames();
+      }
+      await controller.startVideoRecording(onAvailable: onFrame);
       _recordingStartedAt = DateTime.now();
       _startTicker();
       _publishRecordingState(Duration.zero);
@@ -267,6 +323,7 @@ class CameraCaptureController extends Notifier<CaptureStatus> {
 
     try {
       final file = await controller.stopVideoRecording();
+      await stopFrames();
       _setState(CaptureSaving(elapsed: elapsed));
 
       final importClip = ref.read(importVideoClipUseCaseProvider);

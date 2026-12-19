@@ -20,6 +20,8 @@ import '../../application/tracking_providers.dart';
 import '../../domain/analysis/analysis_result.dart';
 import '../analysis/analysis_panel.dart';
 import '../analysis/path_overlay.dart';
+import '../../../live_judge/application/live_judge_providers.dart';
+import '../../../live_judge/presentation/var_panel.dart';
 import '../analysis/pose_overlay.dart';
 import 'clip_video_view.dart';
 import 'playback_controls.dart';
@@ -316,6 +318,11 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
       return;
     }
 
+    // The referee's calls go with the recording they were made on.
+    await ref.read(judgeLogRepositoryProvider).delete(widget.clip.id);
+    if (!mounted) {
+      return;
+    }
     ref.invalidate(recentVideoClipsProvider);
     ref.invalidate(videoClipProvider(widget.clip.id));
     context.pop();
@@ -439,6 +446,22 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
                       onDelete: _deleteClip,
                     ),
                     const Divider(height: AppSpacing.xxl),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.screenPadding,
+                      ),
+                      child: VarPanel(
+                        clipId: clip.id,
+                        onSeek: (position) {
+                          final controller = _controller;
+                          if (controller == null) {
+                            return;
+                          }
+                          unawaited(controller.seekTo(_clampToWindow(position)));
+                          unawaited(controller.pause());
+                        },
+                      ),
+                    ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.screenPadding,
