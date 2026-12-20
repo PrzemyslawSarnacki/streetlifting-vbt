@@ -70,6 +70,21 @@ See [Roadmap](#roadmap) for what is deliberately left for a later phase.
 
 ---
 
+## Download
+
+The phone apps are on the [Releases page](https://github.com/PrzemyslawSarnacki/streetlifting-vbt/releases/latest).
+
+* **Android**: download `LiftJudge-vX.Y.Z-arm64.apk` on the phone and open it; allow installing from your browser or files app when asked. The `armv7-old-phones` APK is for phones from before about 2017.
+* **iPhone**: use the [web app](https://przemyslawsarnacki.github.io/streetlifting-vbt/), with nothing to install. An App Store build needs a paid Apple developer account, so the release carries an **unsigned** `.ipa`, for sideloading with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) under your own Apple ID (refreshed every 7 days with a free one).
+
+### Making a release
+
+1. Raise `version:` in `pubspec.yaml` and commit it.
+2. `git tag v0.2.0 && git push origin v0.2.0` (the tag must match the version).
+3. [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds the signed APKs and the unsigned `.ipa`, and publishes the release.
+
+The APKs are signed with the release key from the repository's secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Locally, `android/key.properties` (never committed) points release builds at the same key. Keep the keystore backed up: a release signed with any other key cannot update an installed app.
+
 ## Requirements
 
 | Tool | Version |
