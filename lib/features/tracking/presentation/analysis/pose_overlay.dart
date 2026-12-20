@@ -4,50 +4,100 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/tracking_constants.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../domain/entities/exercise.dart';
+import '../../../../domain/entities/rep.dart';
+import '../../domain/analysis/live_squat_marks.dart';
 import '../../domain/analysis/pose_track.dart';
+import '../../domain/analysis/rep_key_frames.dart';
 import '../../domain/pose_estimator.dart';
+import 'compared_joints_painter.dart';
+import 'rep_verdict_strip.dart';
 
-/// Draws the 2D body skeleton (including the arms) over the video.
+/// Draws over the video what the referee looks at, for the lift being judged.
 ///
 /// ## What is drawn
 ///
-/// * **Bones**, split into a left chain (lime) and a right chain (teal) like the
-///   KineticAI overlay. The arms — `shoulder → elbow → wrist` — are drawn heavier
-///   because they are what athletes inspect in presses, dips and pull-ups.
-/// * **Joint markers** for shoulders, elbows, wrists, hips, knees and feet.
-/// * **Elbow and knee angle labels**, so a bent arm or a squat depth can be read
-///   straight off the picture.
+/// * **The call, where it was made.** Around each rep's bottom, the two points the depth
+///   rule compared (the hip crease and the top of the knee; the top of the shoulder and
+///   the top of the elbow, taken from the outline) with a line through each and how
+///   far apart they were: the same marks as the rep's still.
+/// * **Squat depth as it happens.** Through a squat, the hip crease and the top of the
+///   knee, placed as the judge places them, so the crease can be seen passing the line.
+///   Not for dips: the joints' centres are what misjudged a dip, so a dip shows only
+///   its call, taken from the outline.
+/// * **The lockout angle, where lockout is an angle** (dips, muscle-ups), at the top of
+///   each rep, coloured against the angles the judge uses.
+/// * **A quiet skeleton** of the side nearer the camera, so it can be seen what was
+///   tracked. Nothing else: an angle no rule reads is decoration.
 ///
 /// ## Coordinate space
 ///
-/// The snapshot coordinates are video-normalised, and this widget is stacked inside
-/// the video's `AspectRatio` box, so multiplying by the paint size maps them exactly
-/// onto the rendered frame. Poses are interpolated across the playhead for smooth
-/// slow motion.
-class PoseOverlay extends StatelessWidget {
+/// Positions are fractions of the upright frame, and this widget is stacked inside the
+/// video's `AspectRatio` box, so multiplying by the paint size lands them on the frame.
+class PoseOverlay extends StatefulWidget {
   const PoseOverlay({
     super.key,
     required this.track,
     required this.position,
-    this.showAngles = true,
+    required this.reps,
+    required this.movement,
+    required this.depthRule,
+    required this.aspectRatio,
   });
 
   final PoseTrack track;
 
-  /// Playback position relative to the trimmed clip.
+  /// Playback position relative to the trimmed clip, like the reps' offsets.
   final Duration position;
 
-  /// Whether joint-angle labels are drawn next to the elbows and knees.
-  final bool showAngles;
+  final List<Rep> reps;
+  final MovementPattern movement;
+  final DepthRule depthRule;
+
+  /// Width over height of the upright video.
+  final double aspectRatio;
+
+  @override
+  State<PoseOverlay> createState() => _PoseOverlayState();
+}
+
+class _PoseOverlayState extends State<PoseOverlay> {
+  LiveSquatMarks? _squat;
+
+  @override
+  void initState() {
+    super.initState();
+    _measure();
+  }
+
+  @override
+  void didUpdateWidget(PoseOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.track, widget.track) ||
+        oldWidget.depthRule != widget.depthRule ||
+        oldWidget.aspectRatio != widget.aspectRatio) {
+      _measure();
+    }
+  }
+
+  /// The thigh is measured once per clip, not per frame.
+  void _measure() {
+    _squat = widget.depthRule == DepthRule.hipCreaseBelowKnee
+        ? LiveSquatMarks.of(widget.track, aspectRatio: widget.aspectRatio)
+        : null;
+  }
 
   @override
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: CustomPaint(
-        painter: _PosePainter(
-          track: track,
-          position: position,
-          showAngles: showAngles,
+        painter: _RefereePainter(
+          track: widget.track,
+          position: widget.position,
+          reps: widget.reps,
+          movement: widget.movement,
+          squat: _squat,
+          labelStyle: Theme.of(context).textTheme.labelSmall,
         ),
         child: const SizedBox.expand(),
       ),
@@ -55,361 +105,356 @@ class PoseOverlay extends StatelessWidget {
   }
 }
 
-class _PosePainter extends CustomPainter {
-  _PosePainter({
+class _RefereePainter extends CustomPainter {
+  _RefereePainter({
     required this.track,
     required this.position,
-    required this.showAngles,
+    required this.reps,
+    required this.movement,
+    required this.squat,
+    required this.labelStyle,
   });
 
   final PoseTrack track;
   final Duration position;
-  final bool showAngles;
+  final List<Rep> reps;
+  final MovementPattern movement;
+  final LiveSquatMarks? squat;
+  final TextStyle? labelStyle;
 
-  /// The arm chains drawn for each side.
-  ///
-  /// The **trunk** is drawn between the shoulder midpoint and the hip midpoint (in
-  /// [paint]), not left-shoulder-to-left-hip. In a side view the far shoulder and far hip
-  /// are inferred and sit a hand's width off, so connecting left-to-left and
-  /// right-to-right drew a crossed, tilted torso even when the athlete was upright.
-  ///
-  /// Arms are `shoulder → elbow → wrist` on the **dominant side**, so a half-visible far
-  /// arm does not flicker onto the torso.
-  static const List<String> _leftArm = <String>[
-    JointNames.leftShoulder,
-    JointNames.leftElbow,
-    JointNames.leftWrist,
-  ];
-  static const List<String> _rightArm = <String>[
-    JointNames.rightShoulder,
-    JointNames.rightElbow,
-    JointNames.rightWrist,
-  ];
+  /// How long around a rep's bottom its call stays on screen: long enough to read at
+  /// full speed, short enough not to sit over the next rep.
+  static const Duration callWindow = Duration(milliseconds: 350);
+
+  /// The live squat marks show once the crease is within this many thigh lengths of
+  /// the top of the knee: about the lower third of a squat.
+  static const double nearDepthThighs = 0.5;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) {
       return;
     }
+    final scale =
+        (math.min(size.width, size.height) /
+                PoseOverlayStyle.referenceShortEdgePx)
+            .clamp(
+              PoseOverlayStyle.minimumScale,
+              PoseOverlayStyle.maximumScale,
+            );
 
     final snapshot = track.at(position);
-    if (snapshot == null || snapshot.isEmpty) {
+    final near = snapshot == null || snapshot.isEmpty
+        ? null
+        : _nearSide(snapshot);
+    if (snapshot != null && near != null) {
+      _paintSkeleton(canvas, size, snapshot, near, scale);
+    }
+
+    final call = _callNow();
+    if (call != null) {
+      final (rep, joints) = call;
+      ComparedJointsPainter(joints, labelStyle: labelStyle).paint(canvas, size);
+      _paintBadge(
+        canvas,
+        size,
+        'Rep ${rep.index + 1} · ${joints.measurement}',
+        depthStatusColor(joints.status),
+        scale,
+      );
       return;
     }
 
-    final scale = (math.min(size.width, size.height) /
-            PoseOverlayStyle.referenceShortEdgePx)
-        .clamp(
-      PoseOverlayStyle.minimumScale,
-      PoseOverlayStyle.maximumScale,
-    );
-
-    final projection = _Projection(snapshot, size);
-    final dominantLeft = _dominantSideIsLeft(snapshot);
-
-    _paintTrunk(canvas, projection, scale);
-    _paintLegs(canvas, projection, scale);
-    _paintArms(canvas, projection, scale, dominantLeft: dominantLeft);
-    _paintJoints(canvas, projection, scale);
-    if (showAngles) {
-      _paintAngleLabels(canvas, projection, scale, dominantLeft: dominantLeft);
-    }
-  }
-
-  /// Whether the left side of the body has more visible joints than the right.
-  ///
-  /// Occluded joints are already absent from the snapshot, so counting is enough.
-  /// Ties favour the left, matching MediaPipe's index convention.
-  static bool _dominantSideIsLeft(PoseSnapshot snapshot) {
-    const left = <String>[
-      JointNames.leftShoulder,
-      JointNames.leftElbow,
-      JointNames.leftWrist,
-      JointNames.leftHip,
-      JointNames.leftKnee,
-      JointNames.leftAnkle,
-    ];
-    const right = <String>[
-      JointNames.rightShoulder,
-      JointNames.rightElbow,
-      JointNames.rightWrist,
-      JointNames.rightHip,
-      JointNames.rightKnee,
-      JointNames.rightAnkle,
-    ];
-    var leftCount = 0;
-    var rightCount = 0;
-    for (final name in left) {
-      if (snapshot.joint(name) != null) leftCount++;
-    }
-    for (final name in right) {
-      if (snapshot.joint(name) != null) rightCount++;
-    }
-    return leftCount >= rightCount;
-  }
-
-  void _paintTrunk(Canvas canvas, _Projection projection, double scale) {
-    final shoulderMid = projection.midpoint(
-      JointNames.leftShoulder,
-      JointNames.rightShoulder,
-    );
-    final hipMid = projection.midpoint(JointNames.leftHip, JointNames.rightHip);
-    if (shoulderMid == null || hipMid == null) {
+    final inRep = _repNow();
+    if (snapshot == null || inRep == null) {
       return;
     }
-
-    canvas.drawLine(
-      shoulderMid,
-      hipMid,
-      _bonePaint(
-        color: AppColors.trace,
-        width: PoseOverlayStyle.boneStrokeWidth * scale,
-        alpha: 0.85,
-      ),
-    );
-  }
-
-  void _paintLegs(Canvas canvas, _Projection projection, double scale) {
-    const chains = <(String, String, String, String, String)>[
-      (
-        JointNames.leftHip,
-        JointNames.leftKnee,
-        JointNames.leftAnkle,
-        JointNames.leftHeel,
-        JointNames.leftFootIndex,
-      ),
-      (
-        JointNames.rightHip,
-        JointNames.rightKnee,
-        JointNames.rightAnkle,
-        JointNames.rightHeel,
-        JointNames.rightFootIndex,
-      ),
-    ];
-    for (final (hip, knee, ankle, heel, toe) in chains) {
-      final isLeft = hip.startsWith('left');
-      final paint = _bonePaint(
-        color: isLeft ? AppColors.trace : AppColors.traceAlt,
-        width: PoseOverlayStyle.boneStrokeWidth * scale,
-        alpha: 0.8,
-      );
-      projection.segment(canvas, hip, knee, paint);
-      projection.segment(canvas, knee, ankle, paint);
-      projection.segment(canvas, ankle, heel, paint);
-      projection.segment(canvas, ankle, toe, paint);
-      projection.segment(canvas, heel, toe, paint);
+    // Only near the bottom: standing up, a knee line says nothing.
+    if (squat?.at(snapshot) case final marks?
+        when marks.heightInThighs < nearDepthThighs) {
+      _paintSquatMarks(canvas, size, marks, scale);
+    }
+    if ((movement == MovementPattern.dip ||
+            movement == MovementPattern.muscleUp) &&
+        near != null &&
+        _atLockout(inRep)) {
+      _paintLockout(canvas, size, snapshot, near, scale);
     }
   }
 
-  void _paintArms(
-    Canvas canvas,
-    _Projection projection,
-    double scale, {
-    required bool dominantLeft,
-  }) {
-    final dominant = dominantLeft ? _leftArm : _rightArm;
-    if (dominant.every(projection.has)) {
-      final paint = _bonePaint(
-        color: AppColors.trace,
-        width: PoseOverlayStyle.boneStrokeWidth *
-            scale *
-            PoseOverlayStyle.armStrokeBoost,
-        alpha: 0.95,
-      );
-      projection.segment(canvas, dominant[0], dominant[1], paint);
-      projection.segment(canvas, dominant[1], dominant[2], paint);
-    }
-
-    // The other arm only when it is fully visible: a half-occluded far arm is exactly
-    // what appeared to "jump" onto the torso.
-    final other = dominantLeft ? _rightArm : _leftArm;
-    if (other.every(projection.has)) {
-      final paint = _bonePaint(
-        color: AppColors.traceAlt,
-        width: PoseOverlayStyle.boneStrokeWidth * scale,
-        alpha: 0.7,
-      );
-      projection.segment(canvas, other[0], other[1], paint);
-      projection.segment(canvas, other[1], other[2], paint);
-    }
-  }
-
-  void _paintJoints(Canvas canvas, _Projection projection, double scale) {
-    final radius = PoseOverlayStyle.jointRadius * scale;
-    final fill = Paint()..color = AppColors.textPrimary;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(1, scale)
-      ..color = AppColors.ink.withValues(alpha: 0.85);
-
-    for (final offset in projection.allPoints()) {
-      canvas.drawCircle(offset, radius, fill);
-      canvas.drawCircle(offset, radius, stroke);
-    }
-
-    // Mark the two midpoints that anchor the trunk line.
-    for (final midpoint in <Offset?>[
-      projection.midpoint(JointNames.leftShoulder, JointNames.rightShoulder),
-      projection.midpoint(JointNames.leftHip, JointNames.rightHip),
-    ]) {
-      if (midpoint == null) {
-        continue;
+  /// The rep whose call is on screen now, with the points it compared.
+  (Rep, CompareJoints)? _callNow() {
+    for (final rep in reps) {
+      final joints = comparedJoints(rep, RepKeyFrame.bottom);
+      if (joints == null) continue;
+      final at = keyFrameOffset(rep, RepKeyFrame.bottom);
+      if ((position - at).abs() <= callWindow) {
+        return (rep, joints);
       }
-      canvas.drawCircle(midpoint, radius * 0.8, fill);
-      canvas.drawCircle(midpoint, radius * 0.8, stroke);
     }
+    return null;
   }
 
-  void _paintAngleLabels(
+  Rep? _repNow() {
+    for (final rep in reps) {
+      if (position >= rep.startOffset && position <= rep.endOffset) {
+        return rep;
+      }
+    }
+    return null;
+  }
+
+  /// The end of the ascent, where the elbows have to be straight.
+  bool _atLockout(Rep rep) =>
+      position >= rep.endOffset - const Duration(milliseconds: 250);
+
+  // ---------------------------------------------------------------------------
+  // Skeleton
+  // ---------------------------------------------------------------------------
+
+  /// The side with more joints seen: the one facing the camera.
+  static _Side? _nearSide(PoseSnapshot snapshot) {
+    int seen(_Side side) =>
+        side.all.where((n) => snapshot.joint(n) != null).length;
+    final left = seen(_Side.left), right = seen(_Side.right);
+    if (left == 0 && right == 0) return null;
+    return left >= right ? _Side.left : _Side.right;
+  }
+
+  void _paintSkeleton(
     Canvas canvas,
-    _Projection projection,
-    double scale, {
-    required bool dominantLeft,
-  }) {
-    final arm = dominantLeft ? _leftArm : _rightArm;
-    final elbowAngle = projection.angleAt(arm[0], arm[1], arm[2]);
-    final elbowPoint = projection.at(arm[1]);
-    if (elbowAngle != null && elbowPoint != null) {
-      _paintLabel(canvas, elbowPoint, '${elbowAngle.round()}°', scale);
-    }
-
-    final hip = dominantLeft ? JointNames.leftHip : JointNames.rightHip;
-    final knee = dominantLeft ? JointNames.leftKnee : JointNames.rightKnee;
-    final ankle = dominantLeft ? JointNames.leftAnkle : JointNames.rightAnkle;
-    final kneeAngle = projection.angleAt(hip, knee, ankle);
-    final kneePoint = projection.at(knee);
-    if (kneeAngle != null && kneePoint != null) {
-      _paintLabel(canvas, kneePoint, '${kneeAngle.round()}°', scale);
-    }
-  }
-
-  static Paint _bonePaint({
-    required Color color,
-    required double width,
-    required double alpha,
-  }) {
-    return Paint()
+    Size size,
+    PoseSnapshot snapshot,
+    _Side side,
+    double scale,
+  ) {
+    Offset? at(String name) => switch (snapshot.joint(name)) {
+      final p? => Offset(p.x * size.width, p.y * size.height),
+      null => null,
+    };
+    final bone = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = width
       ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..color = color.withValues(alpha: alpha);
+      ..strokeWidth = PoseOverlayStyle.boneStrokeWidth * scale * 0.6
+      ..color = AppColors.textPrimary.withValues(alpha: 0.45);
+    for (final chain in side.chains) {
+      for (var i = 0; i + 1 < chain.length; i++) {
+        final a = at(chain[i]), b = at(chain[i + 1]);
+        if (a != null && b != null) canvas.drawLine(a, b, bone);
+      }
+    }
+    final dot = Paint()..color = AppColors.textPrimary.withValues(alpha: 0.6);
+    for (final name in side.all) {
+      if (at(name) case final p?) {
+        canvas.drawCircle(p, PoseOverlayStyle.jointRadius * scale * 0.55, dot);
+      }
+    }
   }
 
-  void _paintLabel(
+  // ---------------------------------------------------------------------------
+  // Squat depth, live
+  // ---------------------------------------------------------------------------
+
+  void _paintSquatMarks(
+    Canvas canvas,
+    Size size,
+    ({
+      NormalisedPoint crease,
+      NormalisedPoint kneeTop,
+      bool below,
+      double heightInThighs,
+    })
+    marks,
+    double scale,
+  ) {
+    final knee = Offset(
+      marks.kneeTop.x * size.width,
+      marks.kneeTop.y * size.height,
+    );
+    final crease = Offset(
+      marks.crease.x * size.width,
+      marks.crease.y * size.height,
+    );
+    final color = marks.below ? AppColors.success : AppColors.danger;
+
+    // The line the crease has to pass, from the knee back under the hip.
+    final from = math.min(knee.dx, crease.dx) - 24 * scale;
+    final to = math.max(knee.dx, crease.dx) + 24 * scale;
+    canvas.drawLine(
+      Offset(from, knee.dy),
+      Offset(to, knee.dy),
+      Paint()
+        ..color = AppColors.danger.withValues(alpha: 0.9)
+        ..strokeWidth = 2 * scale,
+    );
+    canvas.drawCircle(knee, 3.5 * scale, Paint()..color = AppColors.danger);
+    canvas
+      ..drawCircle(crease, 6 * scale, Paint()..color = color)
+      ..drawCircle(
+        crease,
+        6 * scale,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 * scale
+          ..color = AppColors.ink,
+      );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lockout
+  // ---------------------------------------------------------------------------
+
+  void _paintLockout(
+    Canvas canvas,
+    Size size,
+    PoseSnapshot snapshot,
+    _Side side,
+    double scale,
+  ) {
+    final (shoulder, elbow, wrist) = side.arm;
+    final a = snapshot.joint(shoulder),
+        b = snapshot.joint(elbow),
+        c = snapshot.joint(wrist);
+    if (a == null || b == null || c == null) return;
+    // In pixels, so the angle is right on a portrait frame.
+    final ax = (a.x - b.x) * size.width, ay = (a.y - b.y) * size.height;
+    final cx = (c.x - b.x) * size.width, cy = (c.y - b.y) * size.height;
+    final lengths = math.sqrt(ax * ax + ay * ay) * math.sqrt(cx * cx + cy * cy);
+    if (lengths < 1e-6) return;
+    final angle =
+        math.acos(((ax * cx + ay * cy) / lengths).clamp(-1.0, 1.0)) *
+        180 /
+        math.pi;
+    final (color, words) = angle >= DepthTolerances.lockoutDegrees
+        ? (AppColors.success, 'locked')
+        : angle >= DepthTolerances.notLockedDegrees
+        ? (AppColors.warning, 'nearly')
+        : (AppColors.danger, 'not locked');
+
+    final at = Offset(b.x * size.width, b.y * size.height);
+    final arm = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = PoseOverlayStyle.boneStrokeWidth * scale
+      ..color = color;
+    canvas
+      ..drawLine(Offset(a.x * size.width, a.y * size.height), at, arm)
+      ..drawLine(at, Offset(c.x * size.width, c.y * size.height), arm);
+    _paintTag(
+      canvas,
+      at + Offset(8 * scale, -8 * scale),
+      '${angle.round()}° $words',
+      color,
+      scale,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Labels
+  // ---------------------------------------------------------------------------
+
+  void _paintBadge(
+    Canvas canvas,
+    Size size,
+    String text,
+    Color color,
+    double scale,
+  ) {
+    final painter = _text(text, scale, maxWidth: size.width - 24 * scale);
+    final pad = 6 * scale;
+    final box = Rect.fromLTWH(
+      12 * scale,
+      size.height - painter.height - pad * 2 - 12 * scale,
+      painter.width + pad * 2,
+      painter.height + pad * 2,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(box, Radius.circular(6 * scale)),
+      Paint()..color = color,
+    );
+    painter.paint(canvas, box.topLeft + Offset(pad, pad));
+  }
+
+  void _paintTag(
     Canvas canvas,
     Offset anchor,
     String text,
+    Color color,
     double scale,
   ) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(
-          fontSize: PoseOverlayStyle.angleLabelFontSize * scale,
-          fontWeight: FontWeight.w700,
-          color: AppColors.warning,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    final padding = 3 * scale;
-    final rect = Rect.fromLTWH(
-      anchor.dx + 6 * scale,
-      anchor.dy - painter.height - 6 * scale,
-      painter.width + padding * 2,
-      painter.height + padding * 2,
+    final painter = _text(text, scale);
+    final pad = 4 * scale;
+    final box = Rect.fromLTWH(
+      anchor.dx,
+      anchor.dy - painter.height - pad * 2,
+      painter.width + pad * 2,
+      painter.height + pad * 2,
     );
-
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(4 * scale)),
-      Paint()..color = Colors.black.withValues(alpha: 0.62),
+      RRect.fromRectAndRadius(box, Radius.circular(4 * scale)),
+      Paint()..color = color,
     );
-    painter.paint(canvas, Offset(rect.left + padding, rect.top + padding));
+    painter.paint(canvas, box.topLeft + Offset(pad, pad));
   }
+
+  TextPainter _text(String text, double scale, {double? maxWidth}) =>
+      TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: PoseOverlayStyle.angleLabelFontSize * scale,
+            fontWeight: FontWeight.w700,
+            color: AppColors.ink,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 2,
+      )..layout(maxWidth: maxWidth ?? double.infinity);
 
   @override
-  bool shouldRepaint(covariant _PosePainter oldDelegate) =>
-      oldDelegate.position != position ||
-      oldDelegate.showAngles != showAngles ||
-      !identical(oldDelegate.track, track);
+  bool shouldRepaint(covariant _RefereePainter old) =>
+      old.position != position ||
+      !identical(old.track, track) ||
+      !identical(old.reps, reps) ||
+      old.squat != squat ||
+      old.movement != movement;
 }
 
-/// Maps one snapshot's normalised joints onto the paint box.
-///
-/// Keeping the `size` and the snapshot together is what lets the painter compute a
-/// joint angle in *pixel* space: the landmarks have already been scaled by the frame
-/// width and height, so the resulting angle is aspect-correct without a geometry
-/// conversion.
-class _Projection {
-  _Projection(this.snapshot, this.size);
+/// One side of the body: its arm and its leg.
+enum _Side {
+  left(
+    JointNames.leftShoulder,
+    JointNames.leftElbow,
+    JointNames.leftWrist,
+    JointNames.leftHip,
+    JointNames.leftKnee,
+    JointNames.leftAnkle,
+  ),
+  right(
+    JointNames.rightShoulder,
+    JointNames.rightElbow,
+    JointNames.rightWrist,
+    JointNames.rightHip,
+    JointNames.rightKnee,
+    JointNames.rightAnkle,
+  );
 
-  final PoseSnapshot snapshot;
-  final Size size;
+  const _Side(
+    this.shoulder,
+    this.elbow,
+    this.wrist,
+    this.hip,
+    this.knee,
+    this.ankle,
+  );
 
-  Offset? at(String name) {
-    final point = snapshot.joint(name);
-    if (point == null) {
-      return null;
-    }
-    return Offset(point.x * size.width, point.y * size.height);
-  }
+  final String shoulder, elbow, wrist, hip, knee, ankle;
 
-  bool has(String name) => snapshot.joint(name) != null;
+  (String, String, String) get arm => (shoulder, elbow, wrist);
 
-  /// Every drawable joint in the snapshot, projected into the paint box.
-  Iterable<Offset> allPoints() sync* {
-    for (final name in snapshot.joints.keys) {
-      final offset = at(name);
-      if (offset != null) {
-        yield offset;
-      }
-    }
-  }
+  List<List<String>> get chains => <List<String>>[
+    <String>[wrist, elbow, shoulder, hip, knee, ankle],
+  ];
 
-  /// Midpoint of two joints, tolerating one missing side.
-  Offset? midpoint(String leftName, String rightName) {
-    final left = at(leftName);
-    final right = at(rightName);
-    if (left == null && right == null) {
-      return null;
-    }
-    if (left != null && right != null) {
-      return Offset((left.dx + right.dx) / 2, (left.dy + right.dy) / 2);
-    }
-    return left ?? right;
-  }
-
-  /// Draws a bone if both endpoints exist.
-  void segment(Canvas canvas, String fromName, String toName, Paint paint) {
-    final from = at(fromName);
-    final to = at(toName);
-    if (from == null || to == null) {
-      return;
-    }
-    canvas.drawLine(from, to, paint);
-  }
-
-  /// Interior angle at [middleName], in degrees, or `null` if a point is missing.
-  double? angleAt(String firstName, String middleName, String lastName) {
-    final a = at(firstName);
-    final b = at(middleName);
-    final c = at(lastName);
-    if (a == null || b == null || c == null) {
-      return null;
-    }
-
-    final bax = a.dx - b.dx;
-    final bay = a.dy - b.dy;
-    final bcx = c.dx - b.dx;
-    final bcy = c.dy - b.dy;
-    final magnitude =
-        math.sqrt(bax * bax + bay * bay) * math.sqrt(bcx * bcx + bcy * bcy);
-    if (magnitude < 1e-7) {
-      return null;
-    }
-    final cosine = ((bax * bcx + bay * bcy) / magnitude).clamp(-1.0, 1.0);
-    return math.acos(cosine) * 180 / math.pi;
-  }
+  List<String> get all => <String>[shoulder, elbow, wrist, hip, knee, ankle];
 }

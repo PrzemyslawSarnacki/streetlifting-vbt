@@ -544,12 +544,6 @@ abstract final class PoseOverlayStyle {
   /// Stroke width of a bone at [referenceShortEdgePx].
   static const double boneStrokeWidth = 2.2;
 
-  /// Extra width applied to arm bones (upper arm and forearm).
-  ///
-  /// The arms are the limbs athletes most often want to see in a press, pull-up or
-  /// dip, so they are drawn slightly heavier than the trunk and legs.
-  static const double armStrokeBoost = 1.4;
-
   /// Radius of a joint marker at [referenceShortEdgePx].
   static const double jointRadius = 3.0;
 

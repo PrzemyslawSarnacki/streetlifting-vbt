@@ -225,8 +225,7 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
     }
   }
 
-  Duration get _frameDuration =>
-      widget.clip.hasMeasuredFrameRate
+  Duration get _frameDuration => widget.clip.hasMeasuredFrameRate
       ? widget.clip.frameDuration
       : PlaybackLimits.assumedFrameDuration;
 
@@ -341,7 +340,8 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
         child: AppEmptyState(
           icon: Icons.videocam_off_rounded,
           title: 'Clip file missing',
-          message: 'The video file is no longer on this device. The clip entry '
+          message:
+              'The video file is no longer on this device. The clip entry '
               'is kept so the set is not lost.',
         ),
       );
@@ -389,6 +389,12 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
                             PoseOverlay(
                               track: analysis.poseTrack,
                               position: _trimRelative(value.position),
+                              reps: analysis.reps,
+                              movement: analysis.profile.movement,
+                              depthRule: analysis.depthRule,
+                              aspectRatio: clip.aspectRatio > 0
+                                  ? clip.aspectRatio
+                                  : 9 / 16,
                             ),
                           _BufferingIndicator(isBuffering: value.isBuffering),
                           if (clip.isTrimmed)
@@ -397,8 +403,7 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
                               left: AppSpacing.md,
                               child: _TrimmedBadge(clip: clip),
                             ),
-                          if (analysis != null &&
-                              analysis.poseTrack.isNotEmpty)
+                          if (analysis != null && analysis.poseTrack.isNotEmpty)
                             Positioned(
                               top: AppSpacing.md,
                               right: AppSpacing.md,
@@ -444,7 +449,8 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
                           unawaited(controller.pause());
                         }
                       },
-                      onTrim: () => context.push(AppRoutes.trimClipPath(clip.id)),
+                      onTrim: () =>
+                          context.push(AppRoutes.trimClipPath(clip.id)),
                       onDelete: _deleteClip,
                     ),
                     const Divider(height: AppSpacing.xxl),
@@ -468,7 +474,9 @@ class _PlayerBodyState extends ConsumerState<_PlayerBody> {
                           if (controller == null) {
                             return;
                           }
-                          unawaited(controller.seekTo(_clampToWindow(position)));
+                          unawaited(
+                            controller.seekTo(_clampToWindow(position)),
+                          );
                           unawaited(controller.pause());
                         },
                       ),
@@ -540,7 +548,8 @@ class _ControlsPanel extends StatelessWidget {
   final ValueChanged<double> onSpeedChanged;
   final VoidCallback onLoopToggled;
   final ValueChanged<int> onStepFrame;
-  final Future<void> Function(VideoPlayerController controller) onTogglePlayback;
+  final Future<void> Function(VideoPlayerController controller)
+  onTogglePlayback;
   final ValueChanged<Duration> onSeek;
   final VoidCallback onPauseForScrub;
   final VoidCallback onTrim;
@@ -703,13 +712,17 @@ class _TrimmedBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          const Icon(Icons.content_cut_rounded, size: 12, color: AppColors.accent),
+          const Icon(
+            Icons.content_cut_rounded,
+            size: 12,
+            color: AppColors.accent,
+          ),
           const SizedBox(width: 6),
           Text(
             'Trimmed · ${Formatters.clipDuration(clip.trimmedDuration)}',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: AppColors.accent,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: AppColors.accent),
           ),
         ],
       ),
@@ -735,7 +748,9 @@ class _PoseToggleButton extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: Icon(
-            active ? Icons.accessibility_new_rounded : Icons.accessibility_rounded,
+            active
+                ? Icons.accessibility_new_rounded
+                : Icons.accessibility_rounded,
             size: 20,
             color: active ? AppColors.accent : AppColors.textMuted,
           ),
