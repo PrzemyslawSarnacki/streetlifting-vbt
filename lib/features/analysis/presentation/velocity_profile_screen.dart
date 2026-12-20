@@ -18,6 +18,10 @@ import '../../../domain/entities/load_velocity_profile.dart';
 import '../../../domain/entities/movement_velocity.dart';
 import '../../tracking/application/tracking_providers.dart';
 import '../application/analysis_providers.dart';
+import '../domain/build_velocity_profile.dart';
+import '../domain/general_load_velocity.dart';
+import '../domain/one_rep_max_history.dart';
+import 'widgets/one_rep_max_trend_chart.dart';
 import 'widgets/velocity_profile_chart.dart';
 
 /// Builds and explains one exercise's load-velocity profile.
@@ -101,6 +105,7 @@ class _BodyState extends ConsumerState<_Body> {
             const SizedBox(height: AppSpacing.lg),
             _OneRepMaxCard(
               profile: value,
+              movement: widget.exercise.movement,
               imperial: widget.imperial,
             ),
           ],
@@ -132,7 +137,9 @@ class _BodyState extends ConsumerState<_Body> {
       if (!mounted) {
         return;
       }
-      final profile = ref.read(velocityProfileProvider(widget.exercise.id)).value;
+      final profile = ref
+          .read(velocityProfileProvider(widget.exercise.id))
+          .value;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -176,12 +183,15 @@ class _ChartCard extends StatelessWidget {
           ),
           VelocityProfileChart(profile: profile),
           const SizedBox(height: AppSpacing.sm),
-          Row(
+          Wrap(
+            spacing: AppSpacing.md,
+            runSpacing: AppSpacing.xs,
             children: <Widget>[
-              _LegendDot(color: AppColors.traceAlt, label: 'Logged sets'),
-              const SizedBox(width: AppSpacing.md),
+              _LegendDot(
+                color: AppColors.traceAlt,
+                label: 'Fastest rep of a set',
+              ),
               _LegendDot(color: AppColors.accent, label: 'Fitted line'),
-              const SizedBox(width: AppSpacing.md),
               _LegendDot(color: AppColors.traceMuted, label: 'Predicted 1RM'),
             ],
           ),
@@ -266,16 +276,29 @@ class _QualityCard extends StatelessWidget {
 }
 
 class _OneRepMaxCard extends StatelessWidget {
-  const _OneRepMaxCard({required this.profile, required this.imperial});
+  const _OneRepMaxCard({
+    required this.profile,
+    required this.movement,
+    required this.imperial,
+  });
 
   final LoadVelocityProfile profile;
+  final MovementPattern movement;
   final bool imperial;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final oneRepMax = profile.estimatedOneRepMaxKg!;
+    final low = profile.oneRepMaxLowKg;
+    final high = profile.oneRepMaxHighKg;
+    final asOf = profile.asOf;
     final unit = Formatters.weightUnit(imperial: imperial);
+    final history = oneRepMaxHistory(
+      profile,
+      groupFraction: BuildVelocityProfile.groupFractionFor(movement),
+    );
+    final hasGroup = GeneralLoadVelocity.covers(movement);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -293,19 +316,49 @@ class _OneRepMaxCard extends StatelessWidget {
             ),
             const SizedBox(width: AppSpacing.md),
             Expanded(
-              child: MetricTile(
-                label: 'At velocity',
-                value: profile.minimumVelocityThreshold.toStringAsFixed(2),
-                unit: Formatters.velocityUnit,
-                icon: Icons.speed_rounded,
-              ),
+              child: low == null || high == null
+                  ? MetricTile(
+                      label: 'At velocity',
+                      value: profile.minimumVelocityThreshold.toStringAsFixed(
+                        2,
+                      ),
+                      unit: Formatters.velocityUnit,
+                      icon: Icons.speed_rounded,
+                    )
+                  : MetricTile(
+                      label: 'Likely range',
+                      value:
+                          '${Formatters.weightValue(low, imperial: imperial)}'
+                          '–${Formatters.weightValue(high, imperial: imperial)}',
+                      unit: unit,
+                      icon: Icons.unfold_more_rounded,
+                    ),
             ),
           ],
         ),
+        if (history.length >= 2) ...<Widget>[
+          const SizedBox(height: AppSpacing.md),
+          AppCard(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('Estimated 1RM over time', style: textTheme.titleSmall),
+                const SizedBox(height: AppSpacing.sm),
+                OneRepMaxTrendChart(history: history),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         Text(
-          'An estimate from bar speed, not a tested max. Compare it with what you '
-          'actually lift before you programme off it.',
+          '${asOf == null ? '' : 'As of ${Formatters.date(asOf)}. '}'
+          'From the fastest good rep of each set: where your line crosses '
+          '${profile.minimumVelocityThreshold.toStringAsFixed(2)} m/s, the speed '
+          'of a max. Recent sets count most: one from four weeks ago counts '
+          'half${hasGroup ? ', and the published equation for this lift fills '
+                    'in where your sets are few' : ''}. '
+          'An estimate, not a tested max.',
           style: textTheme.labelSmall,
         ),
       ],
@@ -383,9 +436,9 @@ class _Bullet extends StatelessWidget {
         children: <Widget>[
           Text(
             '· ',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: AppColors.textMuted,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: AppColors.textMuted),
           ),
           Expanded(
             child: Text(text, style: Theme.of(context).textTheme.bodySmall),
