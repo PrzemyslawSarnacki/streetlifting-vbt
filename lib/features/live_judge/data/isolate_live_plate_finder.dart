@@ -93,7 +93,9 @@ GrayImage shrinkLuma(
           final column = x * factor + dx;
           if (isBgra) {
             final at = row + column * 4;
-            sum += (bytes[at] * 29 + bytes[at + 1] * 150 + bytes[at + 2] * 77) >> 8;
+            sum +=
+                (bytes[at] * 29 + bytes[at + 1] * 150 + bytes[at + 2] * 77) >>
+                8;
           } else {
             sum += bytes[row + column];
           }

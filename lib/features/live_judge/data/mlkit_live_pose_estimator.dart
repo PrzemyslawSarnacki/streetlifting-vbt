@@ -79,21 +79,22 @@ class MlKitLivePoseEstimator implements LivePoseEstimator {
     );
   }
 
-  static const Map<PoseLandmarkType, String> _names = <PoseLandmarkType, String>{
-    PoseLandmarkType.nose: JointNames.nose,
-    PoseLandmarkType.leftShoulder: JointNames.leftShoulder,
-    PoseLandmarkType.rightShoulder: JointNames.rightShoulder,
-    PoseLandmarkType.leftElbow: JointNames.leftElbow,
-    PoseLandmarkType.rightElbow: JointNames.rightElbow,
-    PoseLandmarkType.leftWrist: JointNames.leftWrist,
-    PoseLandmarkType.rightWrist: JointNames.rightWrist,
-    PoseLandmarkType.leftHip: JointNames.leftHip,
-    PoseLandmarkType.rightHip: JointNames.rightHip,
-    PoseLandmarkType.leftKnee: JointNames.leftKnee,
-    PoseLandmarkType.rightKnee: JointNames.rightKnee,
-    PoseLandmarkType.leftAnkle: JointNames.leftAnkle,
-    PoseLandmarkType.rightAnkle: JointNames.rightAnkle,
-  };
+  static const Map<PoseLandmarkType, String> _names =
+      <PoseLandmarkType, String>{
+        PoseLandmarkType.nose: JointNames.nose,
+        PoseLandmarkType.leftShoulder: JointNames.leftShoulder,
+        PoseLandmarkType.rightShoulder: JointNames.rightShoulder,
+        PoseLandmarkType.leftElbow: JointNames.leftElbow,
+        PoseLandmarkType.rightElbow: JointNames.rightElbow,
+        PoseLandmarkType.leftWrist: JointNames.leftWrist,
+        PoseLandmarkType.rightWrist: JointNames.rightWrist,
+        PoseLandmarkType.leftHip: JointNames.leftHip,
+        PoseLandmarkType.rightHip: JointNames.rightHip,
+        PoseLandmarkType.leftKnee: JointNames.leftKnee,
+        PoseLandmarkType.rightKnee: JointNames.rightKnee,
+        PoseLandmarkType.leftAnkle: JointNames.leftAnkle,
+        PoseLandmarkType.rightAnkle: JointNames.rightAnkle,
+      };
 
   @override
   Future<void> dispose() async {

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lift_judge/core/theme/app_theme.dart';
 import 'package:lift_judge/features/live_judge/application/live_judge_controller.dart';
-import 'package:lift_judge/features/live_judge/domain/competition_card.dart';
+import 'package:lift_judge/features/live_judge/domain/competition_session.dart';
 import 'package:lift_judge/features/live_judge/domain/competition_lift.dart';
 import 'package:lift_judge/features/live_judge/domain/judge_call.dart';
 import 'package:lift_judge/features/live_judge/domain/set_plan.dart';
@@ -17,7 +17,11 @@ import 'package:lift_judge/features/tracking/domain/capture_profile.dart';
 class _ReadyCamera extends CameraCaptureController {
   @override
   CaptureStatus build() => const CaptureReady(
-    requestedProfile: CaptureProfile(frameRate: 30, shortEdgePx: 720, label: '720p'),
+    requestedProfile: CaptureProfile(
+      frameRate: 30,
+      shortEdgePx: 720,
+      label: '720p',
+    ),
     actualFrameRate: 30,
     actualShortEdgePx: 720,
     lens: CaptureLens.back,
@@ -35,13 +39,18 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final container = ProviderContainer(
-      overrides: [cameraCaptureControllerProvider.overrideWith(_ReadyCamera.new)],
+      overrides: [
+        cameraCaptureControllerProvider.overrideWith(_ReadyCamera.new),
+      ],
     );
     addTearDown(container.dispose);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(theme: AppTheme.dark(), home: const LiveJudgeScreen()),
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const LiveJudgeScreen(),
+        ),
       ),
     );
     await tester.pump();
@@ -55,8 +64,14 @@ void main() {
       ..selectMode(JudgingMode.reps);
     await tester.pump();
 
-    expect(find.textContaining('Pause  held at', findRichText: true), findsOneWidget);
-    expect(find.textContaining('counted until you stop', findRichText: true), findsOneWidget);
+    expect(
+      find.textContaining('Pause  held at', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('counted until you stop', findRichText: true),
+      findsOneWidget,
+    );
     await tester.ensureVisible(find.text('2 s').first);
     await tester.tap(find.text('2 s').first);
     await tester.ensureVisible(find.byTooltip('More reps'));
@@ -85,7 +100,10 @@ void main() {
 
     expect(find.text('Above the knee'), findsOneWidget);
     expect(find.text('Below the knee'), findsOneWidget);
-    expect(find.textContaining('then "Go!"', findRichText: true), findsOneWidget);
+    expect(
+      find.textContaining('then "Go!"', findRichText: true),
+      findsOneWidget,
+    );
     // A deadlift has no lowering tempo to keep.
     expect(find.textContaining('Lowering', findRichText: true), findsNothing);
     final plan = container.read(liveJudgeControllerProvider).effectivePlan;
@@ -107,40 +125,50 @@ void main() {
       container.read(liveJudgeControllerProvider).plan.pauseAt,
       PausePoint.start,
     );
-    expect(find.textContaining('then "Up!"', findRichText: true), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('competition: three attempts, weights, no training options', (
-    tester,
-  ) async {
-    final container = await show(tester);
-    container.read(liveJudgeControllerProvider.notifier)
-      ..selectLift(CompetitionLift.squat)
-      ..selectKind(SessionKind.competition);
-    container
-        .read(competitionCardsProvider.notifier)
-        .record(
-          CompetitionLift.squat,
-          const AttemptResult(good: false, kg: 150, fault: JudgeFault.depth),
-        );
-    await tester.pump();
-
-    expect(find.textContaining('Pause', findRichText: true), findsNothing);
-    expect(find.text('Attempt'), findsNothing);
-    expect(find.text('Depth!'), findsOneWidget);
-    expect(find.text('One minute to start'), findsOneWidget);
-
-    await tester.ensureVisible(find.widgetWithText(TextFormField, '2nd'));
-    await tester.enterText(find.widgetWithText(TextFormField, '2nd'), '150');
-    await tester.pump();
     expect(
-      container.read(competitionCardsProvider)[CompetitionLift.squat]!.nextKg,
-      150,
+      find.textContaining('then "Up!"', findRichText: true),
+      findsOneWidget,
     );
-    expect(find.text('Start attempt 2 · 150 kg'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'competition: lifter after lifter, no weights, no training options',
+    (tester) async {
+      final container = await show(tester);
+      container.read(liveJudgeControllerProvider.notifier)
+        ..selectLift(CompetitionLift.squat)
+        ..selectKind(SessionKind.competition);
+      await tester.pump();
+      expect(find.text('Start attempt 1'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+
+      final session = container.read(competitionSessionProvider.notifier);
+      for (var i = 0; i < 4; i++) {
+        session.record(lift: CompetitionLift.squat, good: true);
+      }
+      session.record(
+        lift: CompetitionLift.squat,
+        good: false,
+        fault: JudgeFault.depth,
+      );
+      await tester.pump();
+
+      expect(find.textContaining('Pause', findRichText: true), findsNothing);
+      expect(find.text('Attempt'), findsNothing);
+      expect(find.text('NO LIFT\nDEPTH!'), findsOneWidget);
+      expect(find.text('Depth!'), findsOneWidget);
+      expect(find.text('One minute to start'), findsOneWidget);
+      expect(find.text('Next lifter · attempt 6'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(find.text('New competition'));
+      await tester.tap(find.text('New competition'));
+      await tester.pump();
+      expect(find.text('Start attempt 1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('the muscle-up offers no pause', (tester) async {
     final container = await show(tester);
@@ -148,7 +176,10 @@ void main() {
         .read(liveJudgeControllerProvider.notifier)
         .selectLift(CompetitionLift.muscleUp);
     await tester.pump();
-    expect(find.textContaining('Pause  held at', findRichText: true), findsNothing);
+    expect(
+      find.textContaining('Pause  held at', findRichText: true),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 }

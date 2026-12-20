@@ -10,8 +10,12 @@ import '../domain/judge_call.dart';
 import '../domain/live_ports.dart';
 
 /// The pose model of the live referee, open while the referee screen is.
-final livePoseEstimatorProvider = Provider.autoDispose<LivePoseEstimator>((ref) {
-  final estimator = MlKitLivePoseEstimator(logger: ref.watch(appLoggerProvider));
+final livePoseEstimatorProvider = Provider.autoDispose<LivePoseEstimator>((
+  ref,
+) {
+  final estimator = MlKitLivePoseEstimator(
+    logger: ref.watch(appLoggerProvider),
+  );
   ref.onDispose(estimator.dispose);
   return estimator;
 });
@@ -36,4 +40,6 @@ final judgeLogProvider = FutureProvider.autoDispose.family<JudgeLog?, String>(
 );
 
 /// Times the live referee's frames, from the start of judging (and of the recording).
-final liveJudgeClockProvider = Provider.autoDispose<Stopwatch>((ref) => Stopwatch());
+final liveJudgeClockProvider = Provider.autoDispose<Stopwatch>(
+  (ref) => Stopwatch(),
+);

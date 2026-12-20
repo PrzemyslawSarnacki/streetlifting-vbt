@@ -38,10 +38,8 @@ class LiveBody {
       return joint == null ? null : (x: joint.x, y: joint.y);
     }
 
-    double score(List<String> names) => names.fold(
-      0,
-      (sum, name) => sum + (joints[name]?.confidence ?? 0),
-    );
+    double score(List<String> names) =>
+        names.fold(0, (sum, name) => sum + (joints[name]?.confidence ?? 0));
 
     // The side nearer the camera: the one whose chain the model is surest of.
     final armLeft =

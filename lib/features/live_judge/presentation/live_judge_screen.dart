@@ -13,7 +13,7 @@ import '../../tracking/application/tracking_providers.dart';
 import '../../tracking/presentation/record/camera_preview_surface.dart';
 import '../application/capture_live_camera.dart';
 import '../application/live_judge_controller.dart';
-import '../domain/competition_card.dart';
+import '../domain/competition_session.dart';
 import '../domain/competition_lift.dart';
 import '../domain/judge_call.dart';
 import '../domain/set_plan.dart';
@@ -76,10 +76,7 @@ class _LiveJudgeScreenState extends ConsumerState<LiveJudgeScreen> {
         .read(cameraCaptureControllerProvider.notifier)
         .camera;
     final ready = status is CaptureReady || status is CaptureRecording;
-    final card =
-        ref.watch(competitionCardsProvider)[judge.lift] ??
-        const CompetitionCard();
-    final competitionOver = judge.isCompetition && card.isOver;
+    final competition = ref.watch(competitionSessionProvider);
 
     return PopScope(
       canPop: !judge.isJudging,
@@ -103,28 +100,39 @@ class _LiveJudgeScreenState extends ConsumerState<LiveJudgeScreen> {
                     )
                   else
                     // The setup sits low, over the bottom of the picture, so
-                    // the top stays clear for framing the lifter.
+                    // the top stays clear for framing the lifter. Between
+                    // competition attempts the last verdict stays up there.
                     Expanded(
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                          child: _Setup(judge: judge),
-                        ),
+                      child: Column(
+                        children: <Widget>[
+                          if (judge.isCompetition && competition.last != null)
+                            Expanded(
+                              child: Center(
+                                child: _LastVerdict(attempt: competition.last!),
+                              ),
+                            )
+                          else
+                            const Spacer(),
+                          Flexible(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.md,
+                              ),
+                              child: _Setup(judge: judge),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   _Footer(
                     status: status,
                     judge: judge,
-                    onStart: ready && !competitionOver ? _start : null,
+                    onStart: ready ? _start : null,
                     startLabel: !judge.isCompetition
                         ? 'Start judging'
-                        : competitionOver
-                        ? 'All three attempts done'
-                        : <String>[
-                            'Start attempt ${card.next}',
-                            if (card.nextKg case final kg?) '${_kg(kg)} kg',
-                          ].join(' · '),
+                        : competition.attempts.isEmpty
+                        ? 'Start attempt 1'
+                        : 'Next lifter · attempt ${competition.next}',
                     onStop: _stop,
                     onRetry: () => ref
                         .read(cameraCaptureControllerProvider.notifier)
@@ -295,7 +303,7 @@ class _Setup extends ConsumerWidget {
               SessionKind.training =>
                 'any set, with pauses, tempo and variations',
               SessionKind.competition =>
-                'three attempts by the rulebook, on the clock',
+                'one lifter after another, by the rulebook, on the clock',
             },
             children: <Widget>[
               SegmentedButton<SessionKind>(
@@ -413,6 +421,45 @@ class _CallBanner extends StatelessWidget {
           shadows: const <Shadow>[Shadow(blurRadius: 12)],
         ),
       ),
+    );
+  }
+}
+
+/// The last competition attempt's verdict, while the next lifter is called.
+class _LastVerdict extends StatelessWidget {
+  const _LastVerdict({required this.attempt});
+
+  final JudgedAttempt attempt;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = attempt.good ? AppColors.success : AppColors.danger;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          'Attempt ${attempt.number} · ${attempt.lift.label}',
+          style: Theme.of(
+            context,
+          ).textTheme.titleSmall?.copyWith(color: Colors.white),
+        ),
+        Text(
+          attempt.good
+              ? 'GOOD LIFT'
+              : <String>[
+                  'NO LIFT',
+                  if (attempt.fault case final fault?) fault.word.toUpperCase(),
+                ].join('\n'),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: color,
+            fontSize: 40,
+            fontWeight: FontWeight.w800,
+            height: 1.05,
+            shadows: const <Shadow>[Shadow(blurRadius: 12)],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -682,47 +729,33 @@ class _PlanPicker extends ConsumerWidget {
   }
 }
 
-/// A competition's three attempts at the lift, the clock, and the total.
+/// The attempts judged so far, newest first, and the clock.
 class _CompetitionPicker extends ConsumerWidget {
   const _CompetitionPicker({required this.judge});
 
   final LiveJudgeState judge;
 
+  /// The newest attempts shown; older ones stay in the VAR.
+  static const int shown = 6;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(liveJudgeControllerProvider.notifier);
-    final cards = ref.watch(competitionCardsProvider);
-    final card = cards[judge.lift] ?? const CompetitionCard();
-    final total = competitionTotal(cards);
-    final lifted = cards.values.where((card) => card.best != null).length;
+    final session = ref.watch(competitionSessionProvider);
     final textTheme = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _ChoiceRow(
-          label: 'Attempts',
-          hint: card.isOver
-              ? 'all three done'
-              : 'attempt ${card.next} next · weights optional',
-          children: <Widget>[
-            for (
-              var attempt = 1;
-              attempt <= CompetitionCard.attempts;
-              attempt++
-            )
-              _AttemptBox(lift: judge.lift, card: card, attempt: attempt),
-          ],
-        ),
-        if (card.best != null || total != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-            child: Text(
-              <String>[
-                if (card.best case final best?) 'Best ${_kg(best)} kg',
-                if (total != null && lifted > 1) 'Total ${_kg(total)} kg',
-              ].join(' · '),
-              style: textTheme.titleSmall,
-            ),
+        if (session.attempts.isNotEmpty)
+          _ChoiceRow(
+            label: 'Judged',
+            hint:
+                '${session.goodLifts} good · ${session.noLifts} no lift'
+                '${judge.saveVar ? ' · tap one for its VAR' : ''}',
+            children: <Widget>[
+              for (final attempt in session.attempts.reversed.take(shown))
+                _AttemptBox(attempt: attempt),
+            ],
           ),
         Row(
           children: <Widget>[
@@ -744,12 +777,12 @@ class _CompetitionPicker extends ConsumerWidget {
             ),
           ],
         ),
-        if (cards.values.any((card) => card.results.isNotEmpty))
+        if (session.attempts.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
               onPressed: () =>
-                  ref.read(competitionCardsProvider.notifier).reset(),
+                  ref.read(competitionSessionProvider.notifier).reset(),
               icon: const Icon(Icons.restart_alt_rounded),
               label: const Text('New competition'),
             ),
@@ -759,88 +792,53 @@ class _CompetitionPicker extends ConsumerWidget {
   }
 }
 
-/// One attempt: the declared weight before it, the result after it.
-class _AttemptBox extends ConsumerWidget {
-  const _AttemptBox({
-    required this.lift,
-    required this.card,
-    required this.attempt,
-  });
+/// One judged attempt: its number, lift and verdict; opens its VAR.
+class _AttemptBox extends StatelessWidget {
+  const _AttemptBox({required this.attempt});
 
-  final CompetitionLift lift;
-  final CompetitionCard card;
-  final int attempt;
+  final JudgedAttempt attempt;
 
   static const double width = 96;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final ordinal = const <String>['1st', '2nd', '3rd'][attempt - 1];
-    if (attempt <= card.results.length) {
-      final result = card.results[attempt - 1];
-      final color = result.good ? AppColors.success : AppColors.danger;
-      final clipId = result.clipId;
-      return InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        onTap: clipId == null
-            ? null
-            : () => context.push(AppRoutes.clipDetailPath(clipId)),
-        child: Container(
-          width: width,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: AppSpacing.xs + 2,
-          ),
-          decoration: BoxDecoration(
-            border: Border.all(color: color, width: 2),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '$ordinal  ${result.good ? 'Good' : 'No lift'}',
-                style: textTheme.labelMedium?.copyWith(color: color),
-              ),
-              Text(
-                result.good
-                    ? (result.kg == null ? '✓' : '${_kg(result.kg!)} kg')
-                    : (result.fault?.word ?? '✗'),
-                style: textTheme.titleSmall,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
+    final color = attempt.good ? AppColors.success : AppColors.danger;
+    final clipId = attempt.clipId;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      onTap: clipId == null
+          ? null
+          : () => context.push(AppRoutes.clipDetailPath(clipId)),
+      child: Container(
+        width: width,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs + 2,
         ),
-      );
-    }
-    final declared = card.declared[attempt - 1];
-    return SizedBox(
-      width: width,
-      child: TextFormField(
-        key: ValueKey<String>('${lift.name}-$attempt'),
-        initialValue: declared == null ? '' : _kg(declared),
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          labelText: ordinal,
-          suffixText: 'kg',
-          isDense: true,
+        decoration: BoxDecoration(
+          border: Border.all(color: color, width: 2),
+          borderRadius: BorderRadius.circular(AppRadius.md),
         ),
-        onChanged: (text) => ref
-            .read(competitionCardsProvider.notifier)
-            .declare(
-              lift,
-              attempt,
-              double.tryParse(text.trim().replaceAll(',', '.')),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '#${attempt.number}  ${attempt.lift.label}',
+              style: textTheme.labelMedium,
+              overflow: TextOverflow.ellipsis,
             ),
+            Text(
+              attempt.good ? 'Good lift' : (attempt.fault?.word ?? 'No lift'),
+              style: textTheme.titleSmall?.copyWith(color: color),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
       ),
     );
   }
 }
-
-String _kg(double kg) =>
-    kg == kg.roundToDouble() ? kg.toStringAsFixed(0) : kg.toStringAsFixed(1);
 
 /// "0:47".
 String _clock(Duration left) {

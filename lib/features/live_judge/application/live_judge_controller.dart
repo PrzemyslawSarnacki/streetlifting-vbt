@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
 import '../../../domain/entities/depth_standard.dart';
-import '../domain/competition_card.dart';
+import '../domain/competition_session.dart';
 import '../domain/competition_lift.dart';
 import '../domain/judge_call.dart';
 import '../domain/live_plate_tracker.dart';
@@ -52,7 +52,7 @@ class LiveJudgeState {
   /// What is left of the minute to start, while it runs.
   final Duration? timeLeft;
 
-  /// The competition attempt being judged, 1 to 3.
+  /// The competition attempt being judged, numbered in the order judged.
   final int? attempt;
 
   bool get isCompetition => kind == SessionKind.competition;
@@ -184,7 +184,6 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     SetPlan plan,
     DateTime at,
     int? attempt,
-    double? kg,
   })?
   _pendingInfo;
 
@@ -303,13 +302,10 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     if (state.isJudging) {
       return;
     }
-    final card =
-        ref.read(competitionCardsProvider)[state.lift] ??
-        const CompetitionCard();
     final competition = state.isCompetition;
-    if (competition && card.isOver) {
-      return;
-    }
+    final number = competition
+        ? ref.read(competitionSessionProvider).next
+        : null;
     final session = ++_session;
     final settings = ref.read(appSettingsProvider).value;
     _referee = LiveReferee(
@@ -338,8 +334,8 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       clearSavedClip: true,
       clearError: true,
       clearTimeLeft: true,
-      attempt: competition ? card.next : null,
-      clearAttempt: !competition,
+      attempt: number,
+      clearAttempt: number == null,
     );
 
     try {
@@ -367,8 +363,7 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
         mode: state.effectiveMode,
         plan: state.effectivePlan,
         at: DateTime.now(),
-        attempt: competition ? card.next : null,
-        kg: competition ? card.nextKg : null,
+        attempt: number,
       );
       await camera.startRecording(
         state.lift,
@@ -417,14 +412,11 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
             recordedAt: info.at,
             plan: info.plan,
             attempt: info.attempt,
-            kg: info.kg,
           ),
         );
     final attempt = info.attempt;
     if (attempt != null) {
-      ref
-          .read(competitionCardsProvider.notifier)
-          .attachClip(info.lift, attempt, clipId);
+      ref.read(competitionSessionProvider.notifier).attachClip(attempt, clipId);
     }
     ref.invalidate(judgeLogProvider(clipId));
     state = state.copyWith(savedClipId: clipId);
@@ -501,15 +493,13 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
             .where((call) => call.kind == JudgeCallKind.verdict)
             .firstOrNull;
         if (verdict != null) {
-          final cards = ref.read(competitionCardsProvider.notifier);
-          cards.record(
-            state.lift,
-            AttemptResult(
-              good: verdict.isGood ?? false,
-              fault: verdict.fault,
-              kg: cards.cardFor(state.lift).nextKg,
-            ),
-          );
+          ref
+              .read(competitionSessionProvider.notifier)
+              .record(
+                lift: state.lift,
+                good: verdict.isGood ?? false,
+                fault: verdict.fault,
+              );
           _stopAt = frame.timestamp + verdictShown;
         }
       }
@@ -560,36 +550,28 @@ abstract interface class LiveCamera {
   Future<void> stopRecording();
 }
 
-/// The attempts of the competition under way, one card per lift. Kept while the app
-/// runs, so leaving the referee between attempts keeps them.
-class CompetitionCards extends Notifier<Map<CompetitionLift, CompetitionCard>> {
+/// The attempts judged at the competition under way, whoever lifted them. Kept while
+/// the app runs, so leaving the referee between attempts keeps them.
+class CompetitionSessionNotifier extends Notifier<CompetitionSession> {
   @override
-  Map<CompetitionLift, CompetitionCard> build() =>
-      const <CompetitionLift, CompetitionCard>{};
+  CompetitionSession build() => const CompetitionSession();
 
-  CompetitionCard cardFor(CompetitionLift lift) =>
-      state[lift] ?? const CompetitionCard();
+  void record({
+    required CompetitionLift lift,
+    required bool good,
+    JudgeFault? fault,
+  }) => state = state.record(lift: lift, good: good, fault: fault);
 
-  void _put(CompetitionLift lift, CompetitionCard card) =>
-      state = <CompetitionLift, CompetitionCard>{...state, lift: card};
+  void attachClip(int number, String clipId) =>
+      state = state.withClip(number, clipId);
 
-  /// Declares [kg] for [attempt] (1 to 3) of [lift].
-  void declare(CompetitionLift lift, int attempt, double? kg) =>
-      _put(lift, cardFor(lift).declare(attempt, kg));
-
-  void record(CompetitionLift lift, AttemptResult result) =>
-      _put(lift, cardFor(lift).record(result));
-
-  void attachClip(CompetitionLift lift, int attempt, String clipId) =>
-      _put(lift, cardFor(lift).withClip(attempt, clipId));
-
-  /// Starts a new competition: every card cleared.
-  void reset() => state = const <CompetitionLift, CompetitionCard>{};
+  /// Starts a new competition: the attempts cleared, numbering from 1 again.
+  void reset() => state = const CompetitionSession();
 }
 
-final competitionCardsProvider =
-    NotifierProvider<CompetitionCards, Map<CompetitionLift, CompetitionCard>>(
-      CompetitionCards.new,
+final competitionSessionProvider =
+    NotifierProvider<CompetitionSessionNotifier, CompetitionSession>(
+      CompetitionSessionNotifier.new,
     );
 
 final liveJudgeControllerProvider =

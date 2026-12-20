@@ -7,7 +7,7 @@ import 'package:lift_judge/features/live_judge/application/capture_live_camera.d
 import 'package:lift_judge/features/live_judge/application/live_judge_controller.dart';
 import 'package:lift_judge/features/live_judge/application/live_judge_providers.dart';
 import 'package:lift_judge/features/live_judge/data/isolate_live_plate_finder.dart';
-import 'package:lift_judge/features/live_judge/domain/competition_card.dart';
+import 'package:lift_judge/features/live_judge/domain/competition_session.dart';
 import 'package:lift_judge/features/live_judge/domain/competition_lift.dart';
 import 'package:lift_judge/features/live_judge/domain/judge_call.dart';
 import 'package:lift_judge/features/live_judge/domain/live_ports.dart';
@@ -75,8 +75,9 @@ class _Camera implements LiveCamera {
   CompetitionLift? recorded;
 
   @override
-  Future<void> startFrames(void Function(LiveFrameSource frame) onFrame) async =>
-      this.onFrame = onFrame;
+  Future<void> startFrames(
+    void Function(LiveFrameSource frame) onFrame,
+  ) async => this.onFrame = onFrame;
   @override
   Future<void> stopFrames() async => onFrame = null;
   @override
@@ -129,7 +130,10 @@ void main() {
   }
 
   /// Delivers camera frames every [gap] until [end], letting each be judged.
-  Future<void> feed(Duration end, {Duration gap = const Duration(milliseconds: 33)}) async {
+  Future<void> feed(
+    Duration end, {
+    Duration gap = const Duration(milliseconds: 33),
+  }) async {
     while (clock.now < end) {
       clock.now += gap;
       camera.onFrame?.call(_blank);
@@ -145,7 +149,14 @@ void main() {
   });
 
   // A good dip: still 1 s after the lead, down by 2 s, up by 3.2 s, still to 4.5 s.
-  final moves = script(<(double, double)>[(0, 0), (1, 0), (2, 1), (2.2, 1), (3.2, 0), (4.5, 0)]);
+  final moves = script(<(double, double)>[
+    (0, 0),
+    (1, 0),
+    (2, 1),
+    (2.2, 1),
+    (3.2, 0),
+    (4.5, 0),
+  ]);
   PoseFrame? dip(Duration at) {
     var q = 0.0;
     for (final (time, value) in moves) {
@@ -156,35 +167,47 @@ void main() {
     return poseAt(at, dipPose(q));
   }
 
-  test('judges from camera frames, speaks, and keeps the calls with the clip', () async {
-    final ref = container(dip);
-    final judge = ref.read(liveJudgeControllerProvider.notifier)
-      ..selectLift(CompetitionLift.dip);
-    await judge.start(camera);
-    expect(camera.recording, isTrue);
-    expect(camera.recorded, CompetitionLift.dip);
+  test(
+    'judges from camera frames, speaks, and keeps the calls with the clip',
+    () async {
+      final ref = container(dip);
+      final judge = ref.read(liveJudgeControllerProvider.notifier)
+        ..selectLift(CompetitionLift.dip);
+      await judge.start(camera);
+      expect(camera.recording, isTrue);
+      expect(camera.recorded, CompetitionLift.dip);
 
-    await feed(Duration(milliseconds: 4600 + (setupLead * 1000).round()));
-    expect(voice.said, <String>['Start!', 'Finish! Good lift!']);
+      await feed(Duration(milliseconds: 4600 + (setupLead * 1000).round()));
+      expect(voice.said, <String>['Start!', 'Finish! Good lift!']);
 
-    final state = ref.read(liveJudgeControllerProvider);
-    expect(state.goodReps, 1);
-    // Camera frames come every 33 ms; the referee looks at most every 60 ms.
-    expect(state.framesPerSecond, inInclusiveRange(10, 16));
+      final state = ref.read(liveJudgeControllerProvider);
+      expect(state.goodReps, 1);
+      // Camera frames come every 33 ms; the referee looks at most every 60 ms.
+      expect(state.framesPerSecond, inInclusiveRange(10, 16));
 
-    await judge.stop(camera);
-    expect(camera.recording, isFalse);
-    await judge.recordingSaved('clip-1');
-    final log = logs.saved['clip-1']!;
-    expect(log.lift, CompetitionLift.dip);
-    expect(log.calls.map((call) => call.text), <String>['Start!', 'Finish!', 'Good lift!']);
-    expect(ref.read(liveJudgeControllerProvider).savedClipId, 'clip-1');
-  });
+      await judge.stop(camera);
+      expect(camera.recording, isFalse);
+      await judge.recordingSaved('clip-1');
+      final log = logs.saved['clip-1']!;
+      expect(log.lift, CompetitionLift.dip);
+      expect(log.calls.map((call) => call.text), <String>[
+        'Start!',
+        'Finish!',
+        'Good lift!',
+      ]);
+      expect(ref.read(liveJudgeControllerProvider).savedClipId, 'clip-1');
+    },
+  );
 
   test('follows the set plan and keeps it with the VAR', () async {
     // A dip held 1.5 s at the bottom.
     final paused = script(<(double, double)>[
-      (0, 0), (1, 0), (2, 1), (3.5, 1), (4.5, 0), (6, 0),
+      (0, 0),
+      (1, 0),
+      (2, 1),
+      (3.5, 1),
+      (4.5, 0),
+      (6, 0),
     ]);
     PoseFrame? pausedDip(Duration at) {
       var q = 0.0;
@@ -216,7 +239,10 @@ void main() {
     expect(log.plan.pause, const Duration(seconds: 1));
     expect(log.plan.reps, 1);
     expect(log.calls.last.text, 'Finish!');
-    expect(log.calls.firstWhere((call) => call.text == 'One!').tempo, isNotNull);
+    expect(
+      log.calls.firstWhere((call) => call.text == 'One!').tempo,
+      isNotNull,
+    );
   });
 
   test('a rep target only applies when counting reps', () {
@@ -275,19 +301,23 @@ void main() {
   });
 
   group('camera geometry', () {
-    test('rotation on Android takes the device rotation off the back sensor', () {
-      int rotation(DeviceOrientation device, {bool front = false}) => rotationOf(
-        sensorOrientation: 90,
-        isFront: front,
-        deviceOrientation: device,
-        isIos: false,
-      );
-      expect(rotation(DeviceOrientation.portraitUp), 90);
-      expect(rotation(DeviceOrientation.landscapeLeft), 0);
-      expect(rotation(DeviceOrientation.landscapeRight), 180);
-      expect(rotation(DeviceOrientation.portraitUp, front: true), 90);
-      expect(rotation(DeviceOrientation.landscapeLeft, front: true), 180);
-    });
+    test(
+      'rotation on Android takes the device rotation off the back sensor',
+      () {
+        int rotation(DeviceOrientation device, {bool front = false}) =>
+            rotationOf(
+              sensorOrientation: 90,
+              isFront: front,
+              deviceOrientation: device,
+              isIos: false,
+            );
+        expect(rotation(DeviceOrientation.portraitUp), 90);
+        expect(rotation(DeviceOrientation.landscapeLeft), 0);
+        expect(rotation(DeviceOrientation.landscapeRight), 180);
+        expect(rotation(DeviceOrientation.portraitUp, front: true), 90);
+        expect(rotation(DeviceOrientation.landscapeLeft, front: true), 180);
+      },
+    );
 
     test('a frame is measured in its long side, upright', () {
       final frame = LiveCameraFrame(
@@ -367,11 +397,8 @@ void main() {
   group('competition', () {
     final afterDip = Duration(milliseconds: 4600 + (setupLead * 1000).round());
 
-    test('judges one attempt, keeps it on the card and stops by itself', () async {
+    test('judges one attempt, keeps it and stops by itself', () async {
       final ref = container(dip);
-      final cards = ref.read(competitionCardsProvider.notifier)
-        ..declare(CompetitionLift.dip, 1, 80)
-        ..declare(CompetitionLift.dip, 2, 85);
       final judge = ref.read(liveJudgeControllerProvider.notifier)
         ..selectLift(CompetitionLift.dip)
         ..selectKind(SessionKind.competition);
@@ -387,11 +414,10 @@ void main() {
       await feed(afterDip);
       expect(voice.said, <String>['Start!', 'Finish! Good lift!']);
       expect(ref.read(liveJudgeControllerProvider).timeLeft, isNull);
-      final card = cards.cardFor(CompetitionLift.dip);
-      expect(card.results.single.good, isTrue);
-      expect(card.results.single.kg, 80);
-      expect(card.next, 2);
-      expect(card.nextKg, 85);
+      final session = ref.read(competitionSessionProvider);
+      expect(session.attempts.single.good, isTrue);
+      expect(session.attempts.single.lift, CompetitionLift.dip);
+      expect(session.next, 2);
 
       // The verdict stays up a moment, then the attempt is over.
       expect(ref.read(liveJudgeControllerProvider).isJudging, isTrue);
@@ -402,8 +428,11 @@ void main() {
       await judge.recordingSaved('attempt-1');
       final log = logs.saved['attempt-1']!;
       expect(log.attempt, 1);
-      expect(log.kg, 80);
-      expect(cards.cardFor(CompetitionLift.dip).results.single.clipId, 'attempt-1');
+      expect(log.kg, isNull);
+      expect(
+        ref.read(competitionSessionProvider).attempts.single.clipId,
+        'attempt-1',
+      );
     });
 
     test('ignores the training plan', () async {
@@ -427,31 +456,40 @@ void main() {
         ..selectLift(CompetitionLift.pullUp)
         ..selectKind(SessionKind.competition);
       await judge.start(camera);
-      await feed(const Duration(seconds: 61), gap: const Duration(milliseconds: 250));
+      await feed(
+        const Duration(seconds: 61),
+        gap: const Duration(milliseconds: 250),
+      );
       expect(voice.said, <String>['No lift! Time!']);
-      final result = ref
-          .read(competitionCardsProvider)[CompetitionLift.pullUp]!
-          .results
-          .single;
+      final result = ref.read(competitionSessionProvider).attempts.single;
       expect(result.good, isFalse);
       expect(result.fault, JudgeFault.time);
     });
 
-    test('three attempts and the lift is done', () async {
-      final ref = container(dip);
-      final cards = ref.read(competitionCardsProvider.notifier);
-      for (var i = 0; i < 3; i++) {
-        cards.record(CompetitionLift.dip, const AttemptResult(good: true, kg: 80));
-      }
+    test('judges one lifter after another, good lift or not', () async {
+      final ref = container((at) => null);
       final judge = ref.read(liveJudgeControllerProvider.notifier)
-        ..selectLift(CompetitionLift.dip)
+        ..selectLift(CompetitionLift.pullUp)
         ..selectKind(SessionKind.competition);
+      final session = ref.read(competitionSessionProvider.notifier);
+      // Many lifters, each with their three attempts and more.
+      for (var i = 0; i < 9; i++) {
+        session.record(
+          lift: CompetitionLift.pullUp,
+          good: i.isEven,
+          fault: i.isEven ? null : JudgeFault.chin,
+        );
+      }
       await judge.start(camera);
-      expect(ref.read(liveJudgeControllerProvider).isJudging, isFalse);
-      // Another lift still has its attempts.
-      judge.selectLift(CompetitionLift.pullUp);
+      final state = ref.read(liveJudgeControllerProvider);
+      expect(state.isJudging, isTrue);
+      expect(state.attempt, 10);
+      await judge.stop(camera);
+
+      // A new competition numbers from 1 again.
+      session.reset();
       await judge.start(camera);
-      expect(ref.read(liveJudgeControllerProvider).isJudging, isTrue);
+      expect(ref.read(liveJudgeControllerProvider).attempt, 1);
       await judge.stop(camera);
     });
   });

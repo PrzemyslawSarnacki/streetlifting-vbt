@@ -175,10 +175,12 @@ class JudgeLog {
   /// The pause, tempo and reps the set was judged against.
   final SetPlan plan;
 
-  /// The competition attempt this was, 1 to 3; `null` in training.
+  /// The competition attempt this was, numbered in the order judged; `null` in
+  /// training.
   final int? attempt;
 
-  /// The weight declared for the competition attempt.
+  /// The weight declared for the competition attempt. Only on recordings from
+  /// before the meet's own software kept the weights.
   final double? kg;
 
   /// Reps judged, counted and failed.
