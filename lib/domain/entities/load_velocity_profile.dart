@@ -104,6 +104,9 @@ class LoadVelocityProfile {
     required this.quality,
     required this.minimumVelocityThreshold,
     this.estimatedOneRepMaxKg,
+    this.oneRepMaxLowKg,
+    this.oneRepMaxHighKg,
+    this.asOf,
     this.updatedAt,
   });
 
@@ -148,19 +151,24 @@ class LoadVelocityProfile {
   /// Estimated 1RM in kilograms, or `null` when the fit cannot support one.
   final double? estimatedOneRepMaxKg;
 
+  /// Likely range of the 1RM (about 80 %), or `null` without an estimate.
+  final double? oneRepMaxLowKg;
+  final double? oneRepMaxHighKg;
+
+  /// The moment the estimate describes: sets after it were not seen.
+  final DateTime? asOf;
+
   final DateTime? updatedAt;
 
   bool get isEmpty => points.isEmpty;
 
   /// Heaviest load in the profile.
-  double get heaviestLoadKg => points.isEmpty
-      ? 0
-      : points.map((point) => point.loadKg).reduce(math.max);
+  double get heaviestLoadKg =>
+      points.isEmpty ? 0 : points.map((point) => point.loadKg).reduce(math.max);
 
   /// Lightest load in the profile.
-  double get lightestLoadKg => points.isEmpty
-      ? 0
-      : points.map((point) => point.loadKg).reduce(math.min);
+  double get lightestLoadKg =>
+      points.isEmpty ? 0 : points.map((point) => point.loadKg).reduce(math.min);
 
   /// Distinct loads, rounded to 0.5 kg so trivially different entries collapse.
   int get distinctLoadCount =>
@@ -206,24 +214,43 @@ class LoadVelocityProfile {
     return fraction;
   }
 
-  /// Fits a profile to [points].
+  /// Fits a profile to [points], as it stood at [asOf] (default: the latest point).
   ///
-  /// Fitting is deliberately conservative in three ways, each guarding a specific
-  /// way real gym data produces nonsense:
+  /// ## The estimate
+  ///
+  /// Each set counts by its age: `w = 2^(−age / half-life)` with a four-week
+  /// half-life ([ProfileLimits.recencyHalfLife]), so the line follows the athlete's
+  /// current strength rather than their whole history. Sets after [asOf] are not
+  /// seen, so evaluating at past dates gives the max as it was then.
+  ///
+  /// Two estimates of the 1RM are then combined by how sure each is:
+  ///
+  /// * **the athlete's own line**, `v = a + b·load` by weighted least squares, read at
+  ///   the movement's MVT: `(mvt − a) / b`. Its standard error comes from the sets'
+  ///   scatter around the line and how far the line is extrapolated;
+  /// * **the group equation**, when [groupFraction] gives one (the share of 1RM a load
+  ///   moved at a velocity is, averaged over lifters): `load / fraction(v)` over the
+  ///   recent sets, with lifters' typical ±8 % spread as its error.
+  ///
+  /// `estimate = (E₁/σ₁² + E₂/σ₂²) / (1/σ₁² + 1/σ₂²)`. Clean data at several loads
+  /// mostly speaks for itself; sets all at one load lean on the group equation; a lift
+  /// without one uses the line alone.
+  ///
+  /// ## Guards
   ///
   /// 1. **Light sets are excluded.** Below [ProfileLimits.minimumLoadFractionForFit]
-  ///    of the best load the relationship is not linear, and including warm-ups
-  ///    flattens the slope, inflating the 1RM.
-  /// 2. **Duplicate loads are averaged.** Sets at the same weight are one x-value;
-  ///    averaging them weights the fit by how many sets the athlete happened to do.
-  /// 3. **The 1RM is clamped** to `[heaviest, heaviest × 1.6]`. A steep slope
-  ///    extrapolated to the MVT can imply a 1RM twice anything ever lifted, which is
-  ///    arithmetically valid and coaching nonsense.
+  ///    of the recent best load the relationship is not linear.
+  /// 2. **Repeated loads are averaged** (recency-weighted) and count as one point, as
+  ///    recent as the latest set in it: the number of sets at a weight is not evidence.
+  /// 3. **The 1RM is clamped** to `[recent heaviest, recent heaviest × 1.6]`: what was
+  ///    lifted in the last half-life, the athlete can lift.
   factory LoadVelocityProfile.fit({
     required String exerciseId,
     required String exerciseName,
     required List<ProfilePoint> points,
     required double minimumVelocityThreshold,
+    DateTime? asOf,
+    double? Function(double velocity)? groupFraction,
     DateTime? updatedAt,
   }) {
     final valid = points.where((point) => point.isValid).toList()
@@ -235,56 +262,176 @@ class LoadVelocityProfile {
       minimumVelocityThreshold: minimumVelocityThreshold,
     ).copyWithPoints(valid, updatedAt: updatedAt);
 
-    if (valid.length < ProfileLimits.minimumPoints) {
+    if (valid.isEmpty) {
+      return pointsOnly;
+    }
+    final at = asOf ?? valid.last.recordedAt;
+    final weighted = <(ProfilePoint, double)>[
+      for (final point in valid)
+        if (!point.recordedAt.isAfter(at))
+          if (recencyWeight(point.recordedAt, at) case final w
+              when w >= ProfileLimits.minimumRecencyWeight)
+            (point, w),
+    ];
+    if (weighted.length < ProfileLimits.minimumPoints) {
       return pointsOnly;
     }
 
-    final heaviest = valid.map((point) => point.loadKg).reduce(math.max);
+    final recent = weighted.where((entry) => entry.$2 >= 0.5).toList();
+    final heaviest = (recent.isEmpty ? weighted : recent)
+        .map((entry) => entry.$1.loadKg)
+        .reduce(math.max);
     final floor = heaviest * ProfileLimits.minimumLoadFractionForFit;
-    final forFit = valid.where((point) => point.loadKg >= floor).toList();
+    final buckets = _averageByLoad(<(ProfilePoint, double)>[
+      for (final entry in weighted)
+        if (entry.$1.loadKg >= floor) entry,
+    ]);
 
-    final averaged = _averageByLoad(forFit);
-    if (averaged.length < ProfileLimits.minimumDistinctLoads) {
+    final line = _ownLine(buckets, minimumVelocityThreshold);
+    final group = groupFraction == null
+        ? null
+        : _groupEstimate(buckets, groupFraction);
+    if (line == null && group == null) {
       return pointsOnly;
     }
 
-    final spread = _loadSpread(averaged);
-    if (spread < ProfileLimits.minimumLoadSpreadFraction) {
-      return pointsOnly;
+    // Inverse-variance combination of whichever estimates there are.
+    var precision = 0.0;
+    var sum = 0.0;
+    for (final (estimate, error) in <(double, double)>[
+      ?line?.oneRepMax,
+      ?group,
+    ]) {
+      final p = 1 / (error * error);
+      precision += p;
+      sum += estimate * p;
     }
+    final minimum = heaviest * ProfileLimits.minimumOneRepMaxMultiple;
+    final maximum = heaviest * ProfileLimits.maximumOneRepMaxMultiple;
+    final estimate = (sum / precision).clamp(minimum, maximum);
+    final margin = ProfileLimits.rangeStandardErrors / math.sqrt(precision);
 
-    final (slope, intercept, rSquared) = _leastSquares(averaged);
-    if (slope >= 0) {
-      // Velocity rising with load is not a weaker athlete, it is bad data. Refusing
-      // the fit is safer than reporting a 1RM from it.
-      return pointsOnly;
-    }
-
-    final rawOneRepMax =
-        (minimumVelocityThreshold - intercept) / slope;
-    final clampedOneRepMax = rawOneRepMax.clamp(
-      heaviest * ProfileLimits.minimumOneRepMaxMultiple,
-      heaviest * ProfileLimits.maximumOneRepMaxMultiple,
-    );
-
-    final quality = _classify(
-      pointCount: valid.length,
-      distinctLoads: averaged.length,
-      rSquared: rSquared,
-    );
+    final quality = line == null
+        ? ProfileQuality.low
+        : _classify(
+            pointCount: weighted.length,
+            distinctLoads: buckets.length,
+            rSquared: line.rSquared,
+          );
 
     return LoadVelocityProfile(
       exerciseId: exerciseId,
       exerciseName: exerciseName,
       points: valid,
+      slope: line?.slope ?? 0,
+      intercept: line?.intercept ?? 0,
+      rSquared: line?.rSquared ?? 0,
+      quality: quality,
+      minimumVelocityThreshold: minimumVelocityThreshold,
+      estimatedOneRepMaxKg: estimate,
+      oneRepMaxLowKg: (estimate - margin).clamp(minimum, estimate),
+      oneRepMaxHighKg: (estimate + margin).clamp(estimate, maximum),
+      asOf: at,
+      updatedAt: updatedAt ?? DateTime.now(),
+    );
+  }
+
+  /// How much a set from [recordedAt] counts at [at]: 1 on the day, ½ a half-life
+  /// earlier.
+  static double recencyWeight(DateTime recordedAt, DateTime at) {
+    final age = at.difference(recordedAt);
+    return math
+        .pow(0.5, age.inMinutes / ProfileLimits.recencyHalfLife.inMinutes)
+        .toDouble();
+  }
+
+  /// The athlete's own line through [buckets] and the 1RM it reaches at [mvt] with
+  /// that estimate's standard error; `null` when the loads cannot support a line.
+  static ({
+    double slope,
+    double intercept,
+    double rSquared,
+    (double, double) oneRepMax,
+  })?
+  _ownLine(List<_Bucket> buckets, double mvt) {
+    if (buckets.length < ProfileLimits.minimumDistinctLoads ||
+        _loadSpread(buckets) < ProfileLimits.minimumLoadSpreadFraction) {
+      return null;
+    }
+    var weights = 0.0, weightsSquared = 0.0, meanX = 0.0, meanY = 0.0;
+    for (final b in buckets) {
+      weights += b.weight;
+      weightsSquared += b.weight * b.weight;
+      meanX += b.weight * b.loadKg;
+      meanY += b.weight * b.velocity;
+    }
+    meanX /= weights;
+    meanY /= weights;
+    var sxy = 0.0, sxx = 0.0, syy = 0.0;
+    for (final b in buckets) {
+      final dx = b.loadKg - meanX, dy = b.velocity - meanY;
+      sxy += b.weight * dx * dy;
+      sxx += b.weight * dx * dx;
+      syy += b.weight * dy * dy;
+    }
+    if (sxx == 0) {
+      return null;
+    }
+    final slope = sxy / sxx;
+    if (slope >= 0) {
+      // Velocity rising with load is not a weaker athlete, it is bad data.
+      return null;
+    }
+    final intercept = meanY - slope * meanX;
+    // R² = explained / total variance; 0 when velocity never varies.
+    final rSquared = syy == 0 ? 0.0 : (sxy * sxy / (sxx * syy)).clamp(0.0, 1.0);
+
+    // Scatter of a set around the line, from the weighted residuals with the two
+    // fitted parameters taken off the effective count, never below day-to-day noise.
+    final effective = weights * weights / weightsSquared;
+    var residuals = 0.0;
+    for (final b in buckets) {
+      final r = b.velocity - (intercept + slope * b.loadKg);
+      residuals += b.weight * r * r;
+    }
+    final scatter = effective > 2
+        ? math.sqrt(residuals / weights * effective / (effective - 2))
+        : 0.0;
+    final noise = math.max(scatter, ProfileLimits.velocityNoise);
+
+    // Standard error of the line at the 1RM, turned into kilograms by the slope.
+    final oneRepMax = (mvt - intercept) / slope;
+    final spread = sxx / weights * effective;
+    final dx = oneRepMax - meanX;
+    final error =
+        noise * math.sqrt(1 / effective + dx * dx / spread) / slope.abs();
+    return (
       slope: slope,
       intercept: intercept,
       rSquared: rSquared,
-      quality: quality,
-      minimumVelocityThreshold: minimumVelocityThreshold,
-      estimatedOneRepMaxKg: clampedOneRepMax,
-      updatedAt: updatedAt ?? DateTime.now(),
+      oneRepMax: (oneRepMax, error),
     );
+  }
+
+  /// The group equation's 1RM over [buckets] (recency-weighted) and its error.
+  static (double, double)? _groupEstimate(
+    List<_Bucket> buckets,
+    double? Function(double velocity) fraction,
+  ) {
+    var weights = 0.0, sum = 0.0;
+    for (final b in buckets) {
+      final share = fraction(b.velocity);
+      if (share == null || share <= 0) {
+        continue;
+      }
+      weights += b.weight;
+      sum += b.weight * b.loadKg / share;
+    }
+    if (weights == 0) {
+      return null;
+    }
+    final estimate = sum / weights;
+    return (estimate, estimate * ProfileLimits.groupEquationSpread);
   }
 
   /// Quality classification, shared by the factory and the UI.
@@ -306,40 +453,34 @@ class LoadVelocityProfile {
     return ProfileQuality.low;
   }
 
-  /// Collapses repeated loads into their mean velocity.
-  static List<ProfilePoint> _averageByLoad(List<ProfilePoint> points) {
-    final buckets = <int, List<ProfilePoint>>{};
-    for (final point in points) {
+  /// Collapses repeated loads into one point each: the recency-weighted mean
+  /// velocity, counting as much as the latest set at that load.
+  static List<_Bucket> _averageByLoad(List<(ProfilePoint, double)> points) {
+    final buckets = <int, List<(ProfilePoint, double)>>{};
+    for (final entry in points) {
       // Half-kilogram buckets: plates come in 1.25 kg pairs, so 0.5 kg is the
       // finest real distinction between two logged loads.
-      final key = (point.loadKg * 2).round();
-      buckets.putIfAbsent(key, () => <ProfilePoint>[]).add(point);
+      final key = (entry.$1.loadKg * 2).round();
+      buckets.putIfAbsent(key, () => <(ProfilePoint, double)>[]).add(entry);
     }
-
-    final averaged = <ProfilePoint>[];
-    for (final bucket in buckets.values) {
-      final load = bucket.map((point) => point.loadKg).reduce((a, b) => a + b) /
-          bucket.length;
-      final velocity =
-          bucket.map((point) => point.meanVelocity).reduce((a, b) => a + b) /
-          bucket.length;
-      averaged.add(
-        ProfilePoint(
-          loadKg: load,
-          meanVelocity: velocity,
-          repCount: bucket
-              .map((point) => point.repCount)
-              .reduce((a, b) => a + b),
-          recordedAt: bucket.last.recordedAt,
-        ),
-      );
-    }
-    averaged.sort((a, b) => a.loadKg.compareTo(b.loadKg));
+    final averaged = <_Bucket>[
+      for (final bucket in buckets.values)
+        () {
+          var weights = 0.0, load = 0.0, velocity = 0.0, latest = 0.0;
+          for (final (point, w) in bucket) {
+            weights += w;
+            load += w * point.loadKg;
+            velocity += w * point.meanVelocity;
+            latest = math.max(latest, w);
+          }
+          return _Bucket(load / weights, velocity / weights, latest);
+        }(),
+    ]..sort((a, b) => a.loadKg.compareTo(b.loadKg));
     return averaged;
   }
 
   /// Load spread normalised by the heaviest load.
-  static double _loadSpread(List<ProfilePoint> points) {
+  static double _loadSpread(List<_Bucket> points) {
     if (points.length < 2) {
       return 0;
     }
@@ -347,47 +488,6 @@ class LoadVelocityProfile {
     final heaviest = loads.reduce(math.max);
     final lightest = loads.reduce(math.min);
     return heaviest <= 0 ? 0 : (heaviest - lightest) / heaviest;
-  }
-
-  /// Ordinary least squares for `velocity = intercept + slope × load`.
-  static (double slope, double intercept, double rSquared) _leastSquares(
-    List<ProfilePoint> points,
-  ) {
-    final count = points.length;
-    var sumX = 0.0;
-    var sumY = 0.0;
-    for (final point in points) {
-      sumX += point.loadKg;
-      sumY += point.meanVelocity;
-    }
-    final meanX = sumX / count;
-    final meanY = sumY / count;
-
-    var covariance = 0.0;
-    var varianceX = 0.0;
-    var varianceY = 0.0;
-    for (final point in points) {
-      final dx = point.loadKg - meanX;
-      final dy = point.meanVelocity - meanY;
-      covariance += dx * dy;
-      varianceX += dx * dx;
-      varianceY += dy * dy;
-    }
-
-    if (varianceX == 0) {
-      return (0, meanY, 0);
-    }
-
-    final slope = covariance / varianceX;
-    final intercept = meanY - slope * meanX;
-
-    // R² = (explained variance) / (total variance); 0 when y never varies, because
-    // a flat velocity across all loads says nothing about the slope.
-    final rSquared = varianceY == 0
-        ? 0.0
-        : (covariance * covariance) / (varianceX * varianceY);
-
-    return (slope, intercept, rSquared.clamp(0.0, 1.0));
   }
 
   LoadVelocityProfile copyWithPoints(
@@ -404,6 +504,9 @@ class LoadVelocityProfile {
       quality: quality,
       minimumVelocityThreshold: minimumVelocityThreshold,
       estimatedOneRepMaxKg: estimatedOneRepMaxKg,
+      oneRepMaxLowKg: oneRepMaxLowKg,
+      oneRepMaxHighKg: oneRepMaxHighKg,
+      asOf: asOf,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -418,6 +521,9 @@ class LoadVelocityProfile {
     'quality': quality.name,
     'minimumVelocityThreshold': minimumVelocityThreshold,
     'estimatedOneRepMaxKg': estimatedOneRepMaxKg,
+    'oneRepMaxLowKg': oneRepMaxLowKg,
+    'oneRepMaxHighKg': oneRepMaxHighKg,
+    'asOf': asOf?.toIso8601String(),
     'updatedAt': updatedAt?.toIso8601String(),
   };
 
@@ -439,6 +545,9 @@ class LoadVelocityProfile {
         fallback: MinimumVelocityThresholds.unknown,
       ),
       estimatedOneRepMaxKg: asDoubleOrNull(json['estimatedOneRepMaxKg']),
+      oneRepMaxLowKg: asDoubleOrNull(json['oneRepMaxLowKg']),
+      oneRepMaxHighKg: asDoubleOrNull(json['oneRepMaxHighKg']),
+      asOf: asDateTimeOrNull(json['asOf']),
       updatedAt: asDateTimeOrNull(json['updatedAt']),
     );
   }
@@ -462,4 +571,14 @@ class ProfileChartPoint {
 
   /// `true` for a logged set, `false` for a point on the fitted line.
   final bool isMeasured;
+}
+
+/// Logged sets at one load, merged: recency-weighted means, counting as much as the
+/// latest of them.
+class _Bucket {
+  const _Bucket(this.loadKg, this.velocity, this.weight);
+
+  final double loadKg;
+  final double velocity;
+  final double weight;
 }

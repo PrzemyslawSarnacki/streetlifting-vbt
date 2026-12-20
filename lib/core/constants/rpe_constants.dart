@@ -99,6 +99,30 @@ abstract final class ProfileLimits {
   /// Very light work (warm-up sets at 40%) falls outside the linear region of the
   /// load-velocity relationship and flattens the slope.
   static const double minimumLoadFractionForFit = 0.55;
+
+  /// Age at which a logged set counts half as much as one from today.
+  ///
+  /// Strength changes over weeks: a set from last month says less about today's max
+  /// than one from last week, and one from last season almost nothing. Four weeks keeps
+  /// a training block in view while letting a new block take over the line.
+  static const Duration recencyHalfLife = Duration(days: 28);
+
+  /// Weight below which a set is too old to count at all: six half-lives, about
+  /// five and a half months.
+  static const double minimumRecencyWeight = 1 / 64;
+
+  /// Least scatter (m/s) assumed for one set's velocity around the athlete's line.
+  ///
+  /// The same load moves 0.02–0.04 m/s faster or slower from day to day; three sets on
+  /// a perfect line do not make the line perfect.
+  static const double velocityNoise = 0.03;
+
+  /// How far, as a share of 1RM, a lifter typically sits from the group
+  /// load-velocity equation: about twice the equations' standard error.
+  static const double groupEquationSpread = 0.08;
+
+  /// The likely range is the estimate ± this many standard errors (about 80 %).
+  static const double rangeStandardErrors = 1.28;
 }
 
 /// RPE model tuning.

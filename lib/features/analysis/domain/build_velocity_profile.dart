@@ -4,8 +4,10 @@ import '../../../domain/entities/exercise.dart';
 import '../../../domain/entities/lift_set.dart';
 import '../../../domain/entities/load_velocity_profile.dart';
 import '../../../domain/entities/movement_velocity.dart';
+import '../../../domain/entities/rep.dart';
 import '../../../domain/repositories/lift_set_repository.dart';
 import '../../../domain/repositories/load_velocity_profile_repository.dart';
+import 'general_load_velocity.dart';
 
 /// Input for [BuildVelocityProfile].
 class BuildVelocityProfileInput {
@@ -52,12 +54,13 @@ class BuildVelocityProfile
     final points = <ProfilePoint>[
       for (final set in sets)
         if (_isUsable(set))
-          ProfilePoint(
-            loadKg: set.weightKg,
-            meanVelocity: set.aggregateMetrics.meanConcentricVelocity,
-            repCount: set.repCount,
-            recordedAt: set.performedAt,
-          ),
+          if (fastestValidRep(set) case final velocity?)
+            ProfilePoint(
+              loadKg: set.weightKg,
+              meanVelocity: velocity,
+              repCount: set.repCount,
+              recordedAt: set.performedAt,
+            ),
     ];
 
     final profile = LoadVelocityProfile.fit(
@@ -65,10 +68,38 @@ class BuildVelocityProfile
       exerciseName: exercise.name,
       points: points,
       minimumVelocityThreshold: exercise.movement.minimumVelocityThreshold,
+      groupFraction: groupFractionFor(exercise.movement),
     );
 
     await _profiles.save(profile);
     return profile;
+  }
+
+  /// The group load-velocity equation for [movement], where one is published.
+  static double? Function(double)? groupFractionFor(MovementPattern movement) =>
+      GeneralLoadVelocity.covers(movement)
+      ? (velocity) =>
+            GeneralLoadVelocity.fractionOfOneRepMax(movement, velocity)
+      : null;
+
+  /// The set's fastest rep that was not failed (m/s), or `null` without one.
+  ///
+  /// The fastest rep is the least fatigued, so it shows what the load costs fresh:
+  /// a set of five averages in its slow last reps and would read as a heavier load. A
+  /// failed rep (a high squat) moved less far and faster than a real one.
+  static double? fastestValidRep(LiftSet set) {
+    double? fastest;
+    for (final rep in set.reps) {
+      final velocity = rep.metrics.meanConcentricVelocity;
+      if (rep.verdict == DepthStatus.failed ||
+          velocity <= RpeModelConstants.minimumUsableVelocity) {
+        continue;
+      }
+      if (fastest == null || velocity > fastest) {
+        fastest = velocity;
+      }
+    }
+    return fastest;
   }
 
   /// Whether a set contributes a trustworthy observation.
