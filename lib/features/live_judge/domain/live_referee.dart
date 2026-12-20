@@ -194,7 +194,24 @@ class LiveReferee {
     required this.mode,
     this.dipStandard = DipDepthStandard.upperArmBelowHorizontal,
     SetPlan plan = SetPlan.free,
+    this.timeToStart,
+    this.rearms = true,
   }) : plan = plan.forLift(lift);
+
+  /// Competition: how long the athlete has to start the attempt, from the first frame:
+  /// to earn the start command, or on the deadlift to pull. Then it is "Time!", a no
+  /// lift. `null`: no clock.
+  final Duration? timeToStart;
+
+  /// Whether the referee gets ready for another attempt after one is judged. A
+  /// competition judges one attempt at a time.
+  final bool rearms;
+
+  /// What is left of [timeToStart] at the last frame; `null` once started, or with no
+  /// clock.
+  Duration? get timeLeft => _timeLeft;
+  Duration? _timeLeft;
+  bool _started = false;
 
   final CompetitionLift lift;
   final JudgingMode mode;
@@ -283,7 +300,17 @@ class LiveReferee {
   /// Reads one pose, and the plate when it was found, and returns the calls to make now.
   List<JudgeCall> observe(PoseFrame frame, {PlateSighting? plate}) {
     final at = frame.timestamp;
-    _firstAt ??= at;
+    final first = _firstAt ??= at;
+    final limit = timeToStart;
+    if (limit != null && !_started && _phase != RefereePhase.done) {
+      final left = limit - (at - first);
+      _timeLeft = left > Duration.zero ? left : Duration.zero;
+      if (left <= Duration.zero) {
+        return _outOfTime(at);
+      }
+    } else {
+      _timeLeft = null;
+    }
     final raw = LiveBody.from(frame);
     final body = LiveBody.from(_smooth(frame));
     final view = _View(
@@ -375,6 +402,9 @@ class LiveReferee {
     _phase = RefereePhase.ready;
     _attempt++;
     _resetSetup();
+    if (lift.startCommand.isNotEmpty) {
+      _started = true;
+    }
     if (lift.startCommand.isEmpty) {
       // The deadlift has no start command: the lifter pulls when ready.
       _prompt = 'Pull when ready';
@@ -518,7 +548,31 @@ class LiveReferee {
     ];
   }
 
+  /// The clock ran out before the attempt started.
+  List<JudgeCall> _outOfTime(Duration at) {
+    _started = true;
+    _timeLeft = null;
+    _phase = RefereePhase.done;
+    if (_attempt == _count) {
+      // No start command yet: this attempt has not been counted.
+      _attempt++;
+    }
+    _count++;
+    _prompt = 'No lift — ${JudgeFault.time.word}';
+    return <JudgeCall>[
+      JudgeCall(
+        at: at,
+        kind: JudgeCallKind.verdict,
+        text: 'No lift! ${JudgeFault.time.word}',
+        rep: _attempt,
+        isGood: false,
+        fault: JudgeFault.time,
+      ),
+    ];
+  }
+
   void _beginRep(Duration at) {
+    _started = true;
     _repStartedAt = at;
     _phase = RefereePhase.lifting;
     _furthest = 0;
@@ -788,6 +842,9 @@ class LiveReferee {
   }
 
   List<JudgeCall> _waitForNextAttempt(Duration at, _View view) {
+    if (!rearms) {
+      return const <JudgeCall>[];
+    }
     if (_inStartPosition(view)) {
       _outOfPositionSince = null;
       return const <JudgeCall>[];

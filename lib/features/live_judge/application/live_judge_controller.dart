@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/providers.dart';
 import '../../../domain/entities/depth_standard.dart';
+import '../domain/competition_card.dart';
 import '../domain/competition_lift.dart';
 import '../domain/judge_call.dart';
 import '../domain/live_plate_tracker.dart';
@@ -16,8 +17,12 @@ import 'live_judge_providers.dart';
 /// What the live referee screen shows.
 class LiveJudgeState {
   const LiveJudgeState({
+    this.kind = SessionKind.training,
     this.lift = CompetitionLift.squat,
     this.mode = JudgingMode.attempt,
+    this.attemptClock = true,
+    this.timeLeft,
+    this.attempt,
     this.plan = SetPlan.free,
     this.voiceOn = true,
     this.saveVar = true,
@@ -34,8 +39,26 @@ class LiveJudgeState {
     this.error,
   });
 
+  /// Training, or a competition's attempts.
+  final SessionKind kind;
   final CompetitionLift lift;
+
+  /// Attempt or reps, as chosen for training. [effectiveMode] is what is judged.
   final JudgingMode mode;
+
+  /// Competition: one minute to start each attempt.
+  final bool attemptClock;
+
+  /// What is left of the minute to start, while it runs.
+  final Duration? timeLeft;
+
+  /// The competition attempt being judged, 1 to 3.
+  final int? attempt;
+
+  bool get isCompetition => kind == SessionKind.competition;
+
+  /// A competition judges single attempts.
+  JudgingMode get effectiveMode => isCompetition ? JudgingMode.attempt : mode;
 
   /// Pause, lowering tempo and rep target, as chosen. [effectivePlan] is what the
   /// referee follows.
@@ -66,6 +89,10 @@ class LiveJudgeState {
 
   /// The plan as this lift and mode can follow it: a rep target only counts reps.
   SetPlan get effectivePlan {
+    if (isCompetition) {
+      // The rulebook's lift: no pauses, tempo, variations or countdown.
+      return SetPlan.free;
+    }
     final forLift = plan.forLift(lift);
     return mode == JudgingMode.reps
         ? forLift
@@ -76,8 +103,14 @@ class LiveJudgeState {
   int get noReps => calls.where((call) => call.isGood == false).length;
 
   LiveJudgeState copyWith({
+    SessionKind? kind,
     CompetitionLift? lift,
     JudgingMode? mode,
+    bool? attemptClock,
+    Duration? timeLeft,
+    bool clearTimeLeft = false,
+    int? attempt,
+    bool clearAttempt = false,
     SetPlan? plan,
     bool? voiceOn,
     bool? saveVar,
@@ -97,8 +130,12 @@ class LiveJudgeState {
     String? error,
     bool clearError = false,
   }) => LiveJudgeState(
+    kind: kind ?? this.kind,
     lift: lift ?? this.lift,
     mode: mode ?? this.mode,
+    attemptClock: attemptClock ?? this.attemptClock,
+    timeLeft: clearTimeLeft ? null : (timeLeft ?? this.timeLeft),
+    attempt: clearAttempt ? null : (attempt ?? this.attempt),
     plan: plan ?? this.plan,
     voiceOn: voiceOn ?? this.voiceOn,
     saveVar: saveVar ?? this.saveVar,
@@ -141,8 +178,27 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
 
   /// Calls waiting to be saved with the recording.
   List<JudgeCall>? _pendingLog;
-  ({CompetitionLift lift, JudgingMode mode, SetPlan plan, DateTime at})?
+  ({
+    CompetitionLift lift,
+    JudgingMode mode,
+    SetPlan plan,
+    DateTime at,
+    int? attempt,
+    double? kg,
+  })?
   _pendingInfo;
+
+  /// The camera judging now, to stop after a competition attempt.
+  LiveCamera? _camera;
+
+  /// When to stop after a competition attempt's verdict, on the frame clock.
+  Duration? _stopAt;
+
+  /// How long the verdict stays up before a competition attempt stops.
+  static const Duration verdictShown = Duration(milliseconds: 2500);
+
+  /// Time to start a competition attempt.
+  static const Duration timeToStart = Duration(minutes: 1);
 
   /// The least time between two frames the referee looks at: at most about 15 a second.
   static const Duration minimumFrameGap = Duration(milliseconds: 60);
@@ -165,6 +221,18 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
   void selectLift(CompetitionLift lift) {
     if (!state.isJudging) {
       state = state.copyWith(lift: lift);
+    }
+  }
+
+  void selectKind(SessionKind kind) {
+    if (!state.isJudging) {
+      state = state.copyWith(kind: kind);
+    }
+  }
+
+  void setAttemptClock(bool on) {
+    if (!state.isJudging) {
+      state = state.copyWith(attemptClock: on);
     }
   }
 
@@ -235,16 +303,27 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     if (state.isJudging) {
       return;
     }
+    final card =
+        ref.read(competitionCardsProvider)[state.lift] ??
+        const CompetitionCard();
+    final competition = state.isCompetition;
+    if (competition && card.isOver) {
+      return;
+    }
     final session = ++_session;
     final settings = ref.read(appSettingsProvider).value;
     _referee = LiveReferee(
       lift: state.lift,
-      mode: state.mode,
+      mode: state.effectiveMode,
       plan: state.effectivePlan,
       dipStandard:
           settings?.dipDepthStandard ??
           DipDepthStandard.upperArmBelowHorizontal,
+      timeToStart: competition && state.attemptClock ? timeToStart : null,
+      rearms: !competition,
     );
+    _camera = camera;
+    _stopAt = null;
     _plates.reset();
     _recentFrames.clear();
     _busy = false;
@@ -258,6 +337,9 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       setDone: false,
       clearSavedClip: true,
       clearError: true,
+      clearTimeLeft: true,
+      attempt: competition ? card.next : null,
+      clearAttempt: !competition,
     );
 
     try {
@@ -282,9 +364,11 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       _pendingLog = <JudgeCall>[];
       _pendingInfo = (
         lift: state.lift,
-        mode: state.mode,
+        mode: state.effectiveMode,
         plan: state.effectivePlan,
         at: DateTime.now(),
+        attempt: competition ? card.next : null,
+        kg: competition ? card.nextKg : null,
       );
       await camera.startRecording(
         state.lift,
@@ -303,7 +387,8 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     }
     _session++;
     _clock.stop();
-    state = state.copyWith(isJudging: false, prompt: '');
+    _stopAt = null;
+    state = state.copyWith(isJudging: false, prompt: '', clearTimeLeft: true);
     await _voice.stop();
     if (_pendingLog != null) {
       await camera.stopRecording();
@@ -331,8 +416,16 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
             calls: calls,
             recordedAt: info.at,
             plan: info.plan,
+            attempt: info.attempt,
+            kg: info.kg,
           ),
         );
+    final attempt = info.attempt;
+    if (attempt != null) {
+      ref
+          .read(competitionCardsProvider.notifier)
+          .attachClip(info.lift, attempt, clipId);
+    }
     ref.invalidate(judgeLogProvider(clipId));
     state = state.copyWith(savedClipId: clipId);
   }
@@ -376,6 +469,13 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       if (referee == null) {
         return;
       }
+      final stopAt = _stopAt;
+      final camera = _camera;
+      if (stopAt != null && frame.timestamp >= stopAt && camera != null) {
+        // The competition attempt is judged and its verdict has been shown.
+        unawaited(stop(camera));
+        return;
+      }
       final calls = referee.observe(
         body ?? PoseFrame(timestamp: frame.timestamp, joints: const <Joint>[]),
         plate: plate,
@@ -396,7 +496,26 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
           .map((call) => call.tempo)
           .whereType<RepTempo>()
           .firstOrNull;
+      if (state.isCompetition && _stopAt == null) {
+        final verdict = calls
+            .where((call) => call.kind == JudgeCallKind.verdict)
+            .firstOrNull;
+        if (verdict != null) {
+          final cards = ref.read(competitionCardsProvider.notifier);
+          cards.record(
+            state.lift,
+            AttemptResult(
+              good: verdict.isGood ?? false,
+              fault: verdict.fault,
+              kg: cards.cardFor(state.lift).nextKg,
+            ),
+          );
+          _stopAt = frame.timestamp + verdictShown;
+        }
+      }
       state = state.copyWith(
+        timeLeft: referee.timeLeft,
+        clearTimeLeft: referee.timeLeft == null,
         prompt: referee.prompt,
         lastTempo: tempo,
         setDone:
@@ -440,6 +559,38 @@ abstract interface class LiveCamera {
   );
   Future<void> stopRecording();
 }
+
+/// The attempts of the competition under way, one card per lift. Kept while the app
+/// runs, so leaving the referee between attempts keeps them.
+class CompetitionCards extends Notifier<Map<CompetitionLift, CompetitionCard>> {
+  @override
+  Map<CompetitionLift, CompetitionCard> build() =>
+      const <CompetitionLift, CompetitionCard>{};
+
+  CompetitionCard cardFor(CompetitionLift lift) =>
+      state[lift] ?? const CompetitionCard();
+
+  void _put(CompetitionLift lift, CompetitionCard card) =>
+      state = <CompetitionLift, CompetitionCard>{...state, lift: card};
+
+  /// Declares [kg] for [attempt] (1 to 3) of [lift].
+  void declare(CompetitionLift lift, int attempt, double? kg) =>
+      _put(lift, cardFor(lift).declare(attempt, kg));
+
+  void record(CompetitionLift lift, AttemptResult result) =>
+      _put(lift, cardFor(lift).record(result));
+
+  void attachClip(CompetitionLift lift, int attempt, String clipId) =>
+      _put(lift, cardFor(lift).withClip(attempt, clipId));
+
+  /// Starts a new competition: every card cleared.
+  void reset() => state = const <CompetitionLift, CompetitionCard>{};
+}
+
+final competitionCardsProvider =
+    NotifierProvider<CompetitionCards, Map<CompetitionLift, CompetitionCard>>(
+      CompetitionCards.new,
+    );
 
 final liveJudgeControllerProvider =
     NotifierProvider.autoDispose<LiveJudgeController, LiveJudgeState>(

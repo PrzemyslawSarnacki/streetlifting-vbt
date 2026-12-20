@@ -408,4 +408,70 @@ void main() {
       expect(referee.phase, RefereePhase.done);
     });
   });
+
+  group('competition', () {
+    test('not starting within the time is a no lift for time', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.dip,
+        mode: JudgingMode.attempt,
+        timeToStart: const Duration(seconds: 10),
+        rearms: false,
+      );
+      // Still out of the picture when the time runs out.
+      final calls = _run(referee, 12, (t) => const <String, P>{});
+      expect(_said(calls), <String>['No lift! Time!']);
+      expect(_seconds(calls.single), closeTo(10, 0.11));
+      expect(calls.single.fault, JudgeFault.time);
+      expect(referee.phase, RefereePhase.done);
+    });
+
+    test('the clock stops at the start command', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.dip,
+        mode: JudgingMode.attempt,
+        timeToStart: const Duration(seconds: 10),
+        rearms: false,
+      );
+      final calls = _play(
+        referee,
+        script(<(double, double)>[(0, 0), (1, 0), (8, 0), (9, 1), (10, 0), (12, 0)]),
+        dipPose,
+      );
+      expect(_said(calls), <String>['Start!', 'Finish!', 'Good lift!']);
+      expect(referee.timeLeft, isNull);
+    });
+
+    test('the deadlift clock runs until the pull', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.deadlift,
+        mode: JudgingMode.attempt,
+        timeToStart: const Duration(seconds: 5),
+        rearms: false,
+      );
+      // Set at the bar, but never pulling.
+      final calls = _play(
+        referee,
+        script(<(double, double)>[(0, 0), (6, 0)], lead: 0),
+        deadliftPose,
+      );
+      expect(_said(calls), <String>['No lift! Time!']);
+    });
+
+    test('one attempt only: stepping off and back does not start another', () {
+      final referee = LiveReferee(
+        lift: CompetitionLift.dip,
+        mode: JudgingMode.attempt,
+        rearms: false,
+      );
+      final calls = _run(referee, 20, (t) {
+        if (t < 9) {
+          // A dip after the 4 s settle.
+          return dipPose(_ramp(t, 5, 6, 0, 1) - _ramp(t, 6.2, 7.2, 0, 1));
+        }
+        // Off the bars for 3 s, then back up and still.
+        return moved(dipPose(0), dy: t < 12 ? 0.10 : 0);
+      });
+      expect(_said(calls), <String>['Start!', 'Finish!', 'Good lift!']);
+    });
+  });
 }

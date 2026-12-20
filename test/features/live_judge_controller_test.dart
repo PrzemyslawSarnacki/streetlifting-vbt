@@ -7,6 +7,7 @@ import 'package:lift_judge/features/live_judge/application/capture_live_camera.d
 import 'package:lift_judge/features/live_judge/application/live_judge_controller.dart';
 import 'package:lift_judge/features/live_judge/application/live_judge_providers.dart';
 import 'package:lift_judge/features/live_judge/data/isolate_live_plate_finder.dart';
+import 'package:lift_judge/features/live_judge/domain/competition_card.dart';
 import 'package:lift_judge/features/live_judge/domain/competition_lift.dart';
 import 'package:lift_judge/features/live_judge/domain/judge_call.dart';
 import 'package:lift_judge/features/live_judge/domain/live_ports.dart';
@@ -361,5 +362,97 @@ void main() {
       calls: const <JudgeCall>[],
     );
     expect(JudgeLog.fromJson(log.toJson()).lift, CompetitionLift.pullUp);
+  });
+
+  group('competition', () {
+    final afterDip = Duration(milliseconds: 4600 + (setupLead * 1000).round());
+
+    test('judges one attempt, keeps it on the card and stops by itself', () async {
+      final ref = container(dip);
+      final cards = ref.read(competitionCardsProvider.notifier)
+        ..declare(CompetitionLift.dip, 1, 80)
+        ..declare(CompetitionLift.dip, 2, 85);
+      final judge = ref.read(liveJudgeControllerProvider.notifier)
+        ..selectLift(CompetitionLift.dip)
+        ..selectKind(SessionKind.competition);
+      await judge.start(camera);
+      expect(ref.read(liveJudgeControllerProvider).attempt, 1);
+      // The minute to start runs until the start command.
+      await feed(const Duration(seconds: 1));
+      expect(
+        ref.read(liveJudgeControllerProvider).timeLeft!.inSeconds,
+        inInclusiveRange(58, 59),
+      );
+
+      await feed(afterDip);
+      expect(voice.said, <String>['Start!', 'Finish! Good lift!']);
+      expect(ref.read(liveJudgeControllerProvider).timeLeft, isNull);
+      final card = cards.cardFor(CompetitionLift.dip);
+      expect(card.results.single.good, isTrue);
+      expect(card.results.single.kg, 80);
+      expect(card.next, 2);
+      expect(card.nextKg, 85);
+
+      // The verdict stays up a moment, then the attempt is over.
+      expect(ref.read(liveJudgeControllerProvider).isJudging, isTrue);
+      await feed(afterDip + const Duration(seconds: 3));
+      expect(ref.read(liveJudgeControllerProvider).isJudging, isFalse);
+      expect(camera.recording, isFalse);
+
+      await judge.recordingSaved('attempt-1');
+      final log = logs.saved['attempt-1']!;
+      expect(log.attempt, 1);
+      expect(log.kg, 80);
+      expect(cards.cardFor(CompetitionLift.dip).results.single.clipId, 'attempt-1');
+    });
+
+    test('ignores the training plan', () async {
+      final ref = container(dip);
+      final judge = ref.read(liveJudgeControllerProvider.notifier)
+        ..selectLift(CompetitionLift.dip)
+        ..selectMode(JudgingMode.reps)
+        ..setPause(const Duration(seconds: 2))
+        ..selectKind(SessionKind.competition);
+      final state = ref.read(liveJudgeControllerProvider);
+      expect(state.effectiveMode, JudgingMode.attempt);
+      expect(state.effectivePlan.isFree, isTrue);
+      await judge.start(camera);
+      await feed(afterDip);
+      expect(voice.said, <String>['Start!', 'Finish! Good lift!']);
+    });
+
+    test('out of time is a no lift', () async {
+      final ref = container((at) => null);
+      final judge = ref.read(liveJudgeControllerProvider.notifier)
+        ..selectLift(CompetitionLift.pullUp)
+        ..selectKind(SessionKind.competition);
+      await judge.start(camera);
+      await feed(const Duration(seconds: 61), gap: const Duration(milliseconds: 250));
+      expect(voice.said, <String>['No lift! Time!']);
+      final result = ref
+          .read(competitionCardsProvider)[CompetitionLift.pullUp]!
+          .results
+          .single;
+      expect(result.good, isFalse);
+      expect(result.fault, JudgeFault.time);
+    });
+
+    test('three attempts and the lift is done', () async {
+      final ref = container(dip);
+      final cards = ref.read(competitionCardsProvider.notifier);
+      for (var i = 0; i < 3; i++) {
+        cards.record(CompetitionLift.dip, const AttemptResult(good: true, kg: 80));
+      }
+      final judge = ref.read(liveJudgeControllerProvider.notifier)
+        ..selectLift(CompetitionLift.dip)
+        ..selectKind(SessionKind.competition);
+      await judge.start(camera);
+      expect(ref.read(liveJudgeControllerProvider).isJudging, isFalse);
+      // Another lift still has its attempts.
+      judge.selectLift(CompetitionLift.pullUp);
+      await judge.start(camera);
+      expect(ref.read(liveJudgeControllerProvider).isJudging, isTrue);
+      await judge.stop(camera);
+    });
   });
 }

@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lift_judge/core/theme/app_theme.dart';
 import 'package:lift_judge/features/live_judge/application/live_judge_controller.dart';
+import 'package:lift_judge/features/live_judge/domain/competition_card.dart';
 import 'package:lift_judge/features/live_judge/domain/competition_lift.dart';
+import 'package:lift_judge/features/live_judge/domain/judge_call.dart';
 import 'package:lift_judge/features/live_judge/domain/set_plan.dart';
 import 'package:lift_judge/features/live_judge/presentation/live_judge_screen.dart';
 import 'package:lift_judge/features/tracking/application/capture_controller.dart';
@@ -55,6 +57,7 @@ void main() {
 
     expect(find.textContaining('Pause  held at', findRichText: true), findsOneWidget);
     expect(find.textContaining('counted until you stop', findRichText: true), findsOneWidget);
+    await tester.ensureVisible(find.text('2 s').first);
     await tester.tap(find.text('2 s').first);
     await tester.ensureVisible(find.byTooltip('More reps'));
     await tester.tap(find.byTooltip('More reps'));
@@ -105,6 +108,37 @@ void main() {
       PausePoint.start,
     );
     expect(find.textContaining('then "Up!"', findRichText: true), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('competition: three attempts, weights, no training options', (
+    tester,
+  ) async {
+    final container = await show(tester);
+    container.read(liveJudgeControllerProvider.notifier)
+      ..selectLift(CompetitionLift.squat)
+      ..selectKind(SessionKind.competition);
+    container
+        .read(competitionCardsProvider.notifier)
+        .record(
+          CompetitionLift.squat,
+          const AttemptResult(good: false, kg: 150, fault: JudgeFault.depth),
+        );
+    await tester.pump();
+
+    expect(find.textContaining('Pause', findRichText: true), findsNothing);
+    expect(find.text('Attempt'), findsNothing);
+    expect(find.text('Depth!'), findsOneWidget);
+    expect(find.text('One minute to start'), findsOneWidget);
+
+    await tester.ensureVisible(find.widgetWithText(TextFormField, '2nd'));
+    await tester.enterText(find.widgetWithText(TextFormField, '2nd'), '150');
+    await tester.pump();
+    expect(
+      container.read(competitionCardsProvider)[CompetitionLift.squat]!.nextKg,
+      150,
+    );
+    expect(find.text('Start attempt 2 · 150 kg'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

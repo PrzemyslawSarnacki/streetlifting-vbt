@@ -58,7 +58,10 @@ enum JudgeFault {
   lockout('Lockout!'),
 
   /// Deadlift lowered before the "Down!" command.
-  early('Too early!');
+  early('Too early!'),
+
+  /// Competition: the attempt did not start within the time allowed.
+  time('Time!');
 
   const JudgeFault(this.word);
 
@@ -139,6 +142,8 @@ class JudgeLog {
     required this.calls,
     required this.recordedAt,
     this.plan = SetPlan.free,
+    this.attempt,
+    this.kg,
   });
 
   factory JudgeLog.fromJson(Map<String, dynamic> json) => JudgeLog(
@@ -157,6 +162,8 @@ class JudgeLog {
     plan: json['plan'] is Map
         ? SetPlan.fromJson((json['plan'] as Map).cast<String, dynamic>())
         : SetPlan.free,
+    attempt: (json['attempt'] as num?)?.toInt(),
+    kg: (json['kg'] as num?)?.toDouble(),
   );
 
   final String clipId;
@@ -167,6 +174,12 @@ class JudgeLog {
 
   /// The pause, tempo and reps the set was judged against.
   final SetPlan plan;
+
+  /// The competition attempt this was, 1 to 3; `null` in training.
+  final int? attempt;
+
+  /// The weight declared for the competition attempt.
+  final double? kg;
 
   /// Reps judged, counted and failed.
   Iterable<JudgeCall> get judged => calls.where(
@@ -182,5 +195,7 @@ class JudgeLog {
     'calls': <Map<String, dynamic>>[for (final call in calls) call.toJson()],
     'recordedAt': recordedAt.toIso8601String(),
     'plan': plan.toJson(),
+    'attempt': ?attempt,
+    'kg': ?kg,
   };
 }

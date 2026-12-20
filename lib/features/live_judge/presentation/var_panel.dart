@@ -37,11 +37,19 @@ class VarPanel extends ConsumerWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                const Icon(Icons.sports_rounded, color: AppColors.accent, size: 20),
+                const Icon(
+                  Icons.sports_rounded,
+                  color: AppColors.accent,
+                  size: 20,
+                ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
-                    'VAR · ${log.lift.label}',
+                    <String>[
+                      'VAR · ${log.lift.label}',
+                      if (log.attempt case final attempt?) 'attempt $attempt',
+                      if (log.kg case final kg?) '${_kg(kg)} kg',
+                    ].join(' · '),
                     style: textTheme.titleMedium,
                   ),
                 ),
@@ -71,9 +79,8 @@ class VarPanel extends ConsumerWidget {
             for (final call in log.calls)
               _CallRow(
                 call: call,
-                onTap: () => onSeek(
-                  call.at > leadIn ? call.at - leadIn : Duration.zero,
-                ),
+                onTap: () =>
+                    onSeek(call.at > leadIn ? call.at - leadIn : Duration.zero),
               ),
           ],
         ),
@@ -140,3 +147,6 @@ class _CallRow extends StatelessWidget {
     );
   }
 }
+
+String _kg(double kg) =>
+    kg == kg.roundToDouble() ? kg.toStringAsFixed(0) : kg.toStringAsFixed(1);
