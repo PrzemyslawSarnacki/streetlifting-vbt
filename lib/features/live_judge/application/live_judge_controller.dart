@@ -67,7 +67,9 @@ class LiveJudgeState {
   /// The plan as this lift and mode can follow it: a rep target only counts reps.
   SetPlan get effectivePlan {
     final forLift = plan.forLift(lift);
-    return mode == JudgingMode.reps ? forLift : forLift.copyWith(clearReps: true);
+    return mode == JudgingMode.reps
+        ? forLift
+        : forLift.copyWith(clearReps: true);
   }
 
   int get goodReps => calls.where((call) => call.isGood ?? false).length;
@@ -172,10 +174,31 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     }
   }
 
-  /// Pause at the turning point; zero for none.
+  /// How long to pause; zero for none.
   void setPause(Duration pause) {
     if (!state.isJudging) {
       state = state.copyWith(plan: state.plan.copyWith(pause: pause));
+    }
+  }
+
+  /// Where in the rep the pause is held.
+  void setPauseAt(PausePoint point) {
+    if (!state.isJudging) {
+      state = state.copyWith(plan: state.plan.copyWith(pauseAt: point));
+    }
+  }
+
+  /// Time to get to the bar after pressing start, before any command.
+  void setSetupTime(Duration setupTime) {
+    if (!state.isJudging) {
+      state = state.copyWith(plan: state.plan.copyWith(setupTime: setupTime));
+    }
+  }
+
+  /// Where the deadlift's bar starts.
+  void setDeadliftFrom(DeadliftStart from) {
+    if (!state.isJudging) {
+      state = state.copyWith(plan: state.plan.copyWith(deadliftFrom: from));
     }
   }
 
@@ -241,7 +264,10 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
       await _voice.initialize();
       await _poses.initialize();
     } on Object catch (error) {
-      state = state.copyWith(isJudging: false, error: 'The pose model could not start.');
+      state = state.copyWith(
+        isJudging: false,
+        error: 'The pose model could not start.',
+      );
       _log('Live judging could not start: $error');
       return;
     }
@@ -260,7 +286,10 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
         plan: state.effectivePlan,
         at: DateTime.now(),
       );
-      await camera.startRecording(state.lift, (frame) => _onFrame(session, frame));
+      await camera.startRecording(
+        state.lift,
+        (frame) => _onFrame(session, frame),
+      );
     } else {
       _pendingLog = null;
       await camera.startFrames((frame) => _onFrame(session, frame));
@@ -330,9 +359,7 @@ class LiveJudgeController extends Notifier<LiveJudgeState> {
     try {
       final lift = state.lift;
       final pose = _poses.detect(frame);
-      final plates = lift.isBarbell
-          ? _plateFinder.find(frame)
-          : null;
+      final plates = lift.isBarbell ? _plateFinder.find(frame) : null;
       final body = await pose;
       final candidates = await plates;
       if (session != _session) {

@@ -52,7 +52,13 @@ enum JudgeFault {
   pause('Pause!'),
 
   /// Lowered faster than the planned tempo.
-  tempo('Tempo!');
+  tempo('Tempo!'),
+
+  /// Deadlift not locked out at the top: knees or hips still bent.
+  lockout('Lockout!'),
+
+  /// Deadlift lowered before the "Down!" command.
+  early('Too early!');
 
   const JudgeFault(this.word);
 
@@ -120,7 +126,8 @@ class JudgeCall {
   };
 
   @override
-  String toString() => '${(at.inMilliseconds / 1000).toStringAsFixed(2)}s "$text"';
+  String toString() =>
+      '${(at.inMilliseconds / 1000).toStringAsFixed(2)}s "$text"';
 }
 
 /// The referee's calls on one recording: the athlete's VAR.

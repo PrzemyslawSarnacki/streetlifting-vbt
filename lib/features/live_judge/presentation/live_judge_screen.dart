@@ -419,9 +419,11 @@ class _Footer extends StatelessWidget {
                     final target? => 'Rep ${judge.count} of $target',
                     null => 'Count ${judge.count}',
                   },
-                if (judge.effectivePlan.hasPause ||
-                    judge.effectivePlan.hasLowering)
-                  judge.effectivePlan.copyWith(clearReps: true).summary,
+                if (judge.effectivePlan
+                        .copyWith(clearReps: true)
+                        .summaryFor(judge.lift)
+                    case final plan when plan.isNotEmpty)
+                  plan,
                 '${judge.goodReps} good · ${judge.noReps} no',
                 '${judge.framesPerSecond.round()} fps',
                 if (judge.lift.isBarbell)
@@ -489,20 +491,56 @@ class _PlanPicker extends ConsumerWidget {
 
   static const List<int> _pauses = <int>[0, 1, 2, 3];
   static const List<int> _lowerings = <int>[0, 2, 3, 4];
+  static const List<int> _setupTimes = <int>[0, 10, 20, 30];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(liveJudgeControllerProvider.notifier);
-    final plan = judge.plan;
-    final tempo = SetPlan.supportsTempo(judge.lift);
-    final turn = judge.lift.startsAtTop ? 'bottom' : 'top';
+    final lift = judge.lift;
+    final plan = judge.plan.forLift(lift);
+    final tempo = SetPlan.supportsTempo(lift);
+    final points = PausePoint.forLift(lift);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        _ChoiceRow(
+          label: 'Get set',
+          hint: plan.setupTime == Duration.zero
+              ? switch (lift.setupMove) {
+                  SetupMove.sideways => 'the referee waits for the walk-out',
+                  SetupMove.up => 'the referee waits until you are on the bars',
+                  SetupMove.grip => 'the referee waits until you hang',
+                  SetupMove.none => 'the referee waits until you are set',
+                }
+              : 'no command before then',
+          children: <Widget>[
+            for (final seconds in _setupTimes)
+              ChoiceChip(
+                label: Text(seconds == 0 ? 'Watch me' : '$seconds s'),
+                selected: plan.setupTime.inSeconds == seconds,
+                onSelected: (_) =>
+                    notifier.setSetupTime(Duration(seconds: seconds)),
+              ),
+          ],
+        ),
+        if (lift == CompetitionLift.deadlift)
+          _ChoiceRow(
+            label: 'Bar starts',
+            children: <Widget>[
+              for (final from in DeadliftStart.values)
+                ChoiceChip(
+                  label: Text(from.label),
+                  selected: plan.deadliftFrom == from,
+                  onSelected: (_) => notifier.setDeadliftFrom(from),
+                ),
+            ],
+          ),
         if (tempo) ...<Widget>[
           _ChoiceRow(
             label: 'Pause',
-            hint: 'held at the $turn, then "${judge.lift.pauseCommand}"',
+            hint:
+                'held ${plan.pauseAt.where(lift)}, then '
+                '"${plan.pauseAt.command(lift)}"',
             children: <Widget>[
               for (final seconds in _pauses)
                 ChoiceChip(
@@ -513,6 +551,20 @@ class _PlanPicker extends ConsumerWidget {
                 ),
             ],
           ),
+          if (plan.hasPause && points.length > 1)
+            _ChoiceRow(
+              label: 'Pause where',
+              children: <Widget>[
+                for (final point in points)
+                  ChoiceChip(
+                    label: Text(_capitalised(point.where(lift))),
+                    selected: plan.pauseAt == point,
+                    onSelected: (_) => notifier.setPauseAt(point),
+                  ),
+              ],
+            ),
+        ],
+        if (tempo && lift != CompetitionLift.deadlift)
           _ChoiceRow(
             label: 'Lowering',
             hint: 'at least',
@@ -526,13 +578,14 @@ class _PlanPicker extends ConsumerWidget {
                 ),
             ],
           ),
-        ],
         if (judge.mode == JudgingMode.reps)
           _ChoiceRow(
             label: 'Reps',
             hint: plan.reps == null
                 ? 'counted until you stop'
-                : 'then "${judge.lift.endCommand}"',
+                : lift.endCommand.isEmpty
+                ? 'then the set is done'
+                : 'then "${lift.endCommand}"',
             children: <Widget>[
               ChoiceChip(
                 label: const Text('Open'),
@@ -569,6 +622,9 @@ class _PlanPicker extends ConsumerWidget {
     );
   }
 }
+
+String _capitalised(String text) =>
+    text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 
 class _ChoiceRow extends StatelessWidget {
   const _ChoiceRow({required this.label, this.hint, required this.children});

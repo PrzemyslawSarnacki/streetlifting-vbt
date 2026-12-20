@@ -4,10 +4,14 @@
 //
 // <pose.json> is a list of frames at 30 fps, each a map of joint name to
 // [x / width, y / height, confidence] on a 720×1280 frame. [hold-s] seconds of the first
-// pose are played first, because the example clips start at the rep.
+// pose are played first, because the example clips start at the rep. They show no
+// walk-out either, so the referee wants the start held for 4 s: use a hold of 5.
+// HOLD_AT=<frame> holds that frame instead of the first.
 //
-// PAUSE=<s> LOWER=<s> REPS=<n> judge against a set plan: a pause at the turning point,
-// the least lowering time, and a rep target. Each judged rep prints its tempo.
+// PAUSE=<s> LOWER=<s> REPS=<n> judge against a set plan: a pause, the least lowering
+// time, and a rep target. PAUSE_AT=turn|start|belowKnee|aboveKnee says where the pause
+// is held, FROM=floor|belowKnee|aboveKnee where a deadlift starts, SETUP=<s> a setup
+// countdown. Each judged rep prints its tempo.
 import 'dart:convert';
 import 'dart:io';
 
@@ -38,16 +42,20 @@ void main(List<String> args) {
   const sourceFps = 30.0;
 
   Duration seconds(String name) => Duration(
-    milliseconds: ((double.tryParse(Platform.environment[name] ?? '') ?? 0) * 1000)
-        .round(),
+    milliseconds:
+        ((double.tryParse(Platform.environment[name] ?? '') ?? 0) * 1000)
+            .round(),
   );
   final referee = LiveReferee(
     lift: lift,
     mode: mode,
     plan: SetPlan(
       pause: seconds('PAUSE'),
+      pauseAt: PausePoint.fromName(Platform.environment['PAUSE_AT']),
       lowering: seconds('LOWER'),
       reps: int.tryParse(Platform.environment['REPS'] ?? ''),
+      setupTime: seconds('SETUP'),
+      deadliftFrom: DeadliftStart.fromName(Platform.environment['FROM']),
     ),
   );
   final stride = (sourceFps / fps).round().clamp(1, 30);
@@ -61,7 +69,9 @@ void main(List<String> args) {
     final source = i < holdFrames
         ? frames[holdAt]
         : frames[(i - holdFrames).clamp(0, frames.length - 1)];
-    final at = Duration(microseconds: ((i - holdFrames) / sourceFps * 1e6).round());
+    final at = Duration(
+      microseconds: ((i - holdFrames) / sourceFps * 1e6).round(),
+    );
     final joints = <Joint>[
       for (final entry in source.entries)
         Joint(
@@ -75,9 +85,15 @@ void main(List<String> args) {
     PlateSighting? plate;
     final luma = Platform.environment['LUMA'];
     if (luma != null) {
-      final index = i < holdFrames ? holdAt : (i - holdFrames).clamp(0, frames.length - 1);
-      final file = File('$luma/luma_${(index + 1).toString().padLeft(5, '0')}.pgm');
-      final gray = file.existsSync() ? GrayImage.fromPgm(file.readAsBytesSync()) : null;
+      final index = i < holdFrames
+          ? holdAt
+          : (i - holdFrames).clamp(0, frames.length - 1);
+      final file = File(
+        '$luma/luma_${(index + 1).toString().padLeft(5, '0')}.pgm',
+      );
+      final gray = file.existsSync()
+          ? GrayImage.fromPgm(file.readAsBytesSync())
+          : null;
       if (gray != null) {
         final watch = Stopwatch()..start();
         final scan = CirclePlateDetector.scanGray(gray);
@@ -102,14 +118,16 @@ void main(List<String> args) {
     }
     final trace = referee.lastTrace;
     if (Platform.environment['TRACE'] == '1' && trace != null) {
-      String f(double? v) => v == null ? '  - ' : v.toStringAsFixed(0).padLeft(4);
+      String f(double? v) =>
+          v == null ? '  - ' : v.toStringAsFixed(0).padLeft(4);
       stdout.writeln(
         '    ${(at.inMilliseconds / 1000).toStringAsFixed(2).padLeft(6)} ${referee.phase.name.padRight(8)} '
         'tr ${trace.travel.toStringAsFixed(2).padLeft(5)} el ${f(trace.elbow)} kn ${f(trace.knee)} hp ${f(trace.hip)} '
         '${trace.inStart ? 'S' : '.'}${trace.target ? 'T' : '.'}${trace.still ? 'still' : ''}',
       );
     }
-    if (Platform.environment['PROMPTS'] == '1' && referee.prompt != lastPrompt) {
+    if (Platform.environment['PROMPTS'] == '1' &&
+        referee.prompt != lastPrompt) {
       lastPrompt = referee.prompt;
       stdout.writeln(
         '    ${(at.inMilliseconds / 1000).toStringAsFixed(2)}s · ${referee.phase.name} · $lastPrompt',

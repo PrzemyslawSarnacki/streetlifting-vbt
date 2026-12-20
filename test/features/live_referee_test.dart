@@ -20,6 +20,10 @@ List<JudgeCall> _play(
     ...referee.observe(poseAt(at, pose(q)), plate: plate?.call(q)),
 ];
 
+/// [seconds] into a scripted movement, after its still lead.
+Duration _lead(double seconds) =>
+    Duration(milliseconds: ((seconds + setupLead) * 1000).round());
+
 List<String> _said(List<JudgeCall> calls) => <String>[
   for (final call in calls) call.text,
 ];
@@ -41,8 +45,8 @@ void main() {
       expect(_said(calls), <String>['Start!', 'Finish!', 'Good lift!']);
       expect(calls.last.isGood, isTrue);
       // Start once still, finish once still again.
-      expect(calls.first.at, lessThan(const Duration(seconds: 1)));
-      expect(calls[1].at, greaterThan(const Duration(milliseconds: 3200)));
+      expect(calls.first.at, lessThan(_lead(1)));
+      expect(calls[1].at, greaterThan(_lead(3.2)));
     });
 
     test('a shallow dip is no lift for the angle', () {
@@ -78,7 +82,7 @@ void main() {
         referee,
         script(<(double, double)>[
           for (var i = 0; i < 10; i++) (i * 0.2, i.isEven ? 0.0 : 0.25),
-        ]),
+        ], lead: 0),
         dipPose,
       );
       expect(calls, isEmpty);
@@ -241,8 +245,8 @@ void main() {
       );
       expect(_said(calls), <String>['Start!', 'Press!', 'Rack!', 'Good lift!']);
       final press = calls[1].at;
-      expect(press, greaterThan(const Duration(milliseconds: 2200)));
-      expect(press, lessThan(const Duration(seconds: 3)));
+      expect(press, greaterThan(_lead(2.2)));
+      expect(press, lessThan(_lead(3)));
     });
 
     test('pressing before the command is no lift', () {
@@ -400,8 +404,8 @@ void main() {
 
       // The bar reaches the chest at 2.0 s: "Press!" two seconds later, not before.
       final press = calls[1].at;
-      expect(press, greaterThanOrEqualTo(const Duration(seconds: 4)));
-      expect(press, lessThan(const Duration(milliseconds: 4400)));
+      expect(press, greaterThanOrEqualTo(_lead(4)));
+      expect(press, lessThan(_lead(4.4)));
 
       final tempo = calls[2].tempo!;
       expect(tempo.down.inMilliseconds, closeTo(1000, 250));
@@ -531,7 +535,10 @@ void main() {
         ],
       );
       final back = JudgeLog.fromJson(log.toJson());
-      expect(back.plan.summary, '2 s pause · 3 reps');
+      expect(
+        back.plan.summaryFor(CompetitionLift.bench),
+        '2 s pause at the bottom · 3 reps',
+      );
       expect(back.calls.single.tempo!.label, '1.2 ↓  2.1 ‖  0.8 ↑');
     });
   });

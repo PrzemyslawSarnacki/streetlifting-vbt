@@ -2,6 +2,9 @@ import 'dart:math' as math;
 
 import 'package:lift_judge/features/tracking/domain/pose_estimator.dart';
 
+/// Seconds of standing still in the start position before a scripted movement.
+const double setupLead = 4;
+
 /// Synthetic side-on athletes for the live referee's tests, in isotropic coordinates.
 
 typedef P = ({double x, double y});
@@ -10,7 +13,21 @@ typedef P = ({double x, double y});
 ///
 /// `q` is how far into the rep the athlete is, `0` the start position and `1` the
 /// deepest (or highest) point of a full rep.
-List<(Duration, double)> script(List<(double, double)> keys, {double fps = 10}) {
+///
+/// The athlete first holds the first position for [lead] seconds: with no setup seen
+/// (no walk-out, no getting onto the bars), the referee wants the start position held
+/// for [RefereeTuning.settleWithoutSetup] before the start command.
+List<(Duration, double)> script(
+  List<(double, double)> keys, {
+  double fps = 10,
+  double lead = setupLead,
+}) {
+  if (lead > 0) {
+    keys = <(double, double)>[
+      (0, keys.first.$2),
+      for (final (t, q) in keys) (t + lead, q),
+    ];
+  }
   final out = <(Duration, double)>[];
   final end = keys.last.$1;
   for (var frame = 0; frame / fps <= end + 1e-9; frame++) {
@@ -127,3 +144,33 @@ Map<String, P> hangPose(double q, {double top = 0.02}) {
   );
 }
 
+
+/// Deadlift, side on, the arms hanging straight from the shoulders. q = 0 is set at the
+/// bar on the floor (the wrists well below the knee), q = 1 standing tall. [from] is
+/// how far up the pull the bar starts (0.6: a rack pull, the wrists above the knee),
+/// [top] how far it gets (under 0.9: not locked out).
+Map<String, P> deadliftPose(double q, {double from = 0, double top = 1}) {
+  final u = from + (top - from) * q;
+  double rad(double degrees) => degrees * math.pi / 180;
+  final shin = rad(25 * (1 - u));
+  final thigh = rad(70 * (1 - u));
+  final back = rad(60 * (1 - u));
+  const ankle = (x: 0.50, y: 0.90);
+  final knee = (x: ankle.x + 0.22 * math.sin(shin), y: ankle.y - 0.22 * math.cos(shin));
+  final hip = (x: knee.x - 0.22 * math.sin(thigh), y: knee.y - 0.22 * math.cos(thigh));
+  final shoulder = (x: hip.x + 0.25 * math.sin(back), y: hip.y - 0.25 * math.cos(back));
+  return limbs(
+    shoulder,
+    (x: shoulder.x, y: shoulder.y + 0.16),
+    (x: shoulder.x, y: shoulder.y + 0.30),
+    hip,
+    knee,
+    ankle,
+  );
+}
+
+/// [pose] moved by [dx], [dy]: walking out of the rack, standing below the dip bars.
+Map<String, P> moved(Map<String, P> pose, {double dx = 0, double dy = 0}) => {
+  for (final MapEntry(:key, :value) in pose.entries)
+    key: (x: value.x + dx, y: value.y + dy),
+};

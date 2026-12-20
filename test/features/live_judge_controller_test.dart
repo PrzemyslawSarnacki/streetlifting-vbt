@@ -143,7 +143,7 @@ void main() {
     camera = _Camera();
   });
 
-  // A good dip: still 1 s, down by 2 s, up by 3.2 s, still to 4.5 s.
+  // A good dip: still 1 s after the lead, down by 2 s, up by 3.2 s, still to 4.5 s.
   final moves = script(<(double, double)>[(0, 0), (1, 0), (2, 1), (2.2, 1), (3.2, 0), (4.5, 0)]);
   PoseFrame? dip(Duration at) {
     var q = 0.0;
@@ -163,7 +163,7 @@ void main() {
     expect(camera.recording, isTrue);
     expect(camera.recorded, CompetitionLift.dip);
 
-    await feed(const Duration(milliseconds: 4600));
+    await feed(Duration(milliseconds: 4600 + (setupLead * 1000).round()));
     expect(voice.said, <String>['Start!', 'Finish! Good lift!']);
 
     final state = ref.read(liveJudgeControllerProvider);
@@ -202,7 +202,7 @@ void main() {
       ..setPause(const Duration(seconds: 1))
       ..setRepTarget(1);
     await judge.start(camera);
-    await feed(const Duration(milliseconds: 6000));
+    await feed(Duration(milliseconds: 6000 + (setupLead * 1000).round()));
     expect(voice.said, <String>['Start!', 'Up!', 'One! Finish!']);
 
     final state = ref.read(liveJudgeControllerProvider);
@@ -238,7 +238,7 @@ void main() {
     await judge.start(camera);
     expect(camera.recording, isFalse);
     expect(camera.onFrame, isNotNull);
-    await feed(const Duration(milliseconds: 4600));
+    await feed(Duration(milliseconds: 4600 + (setupLead * 1000).round()));
     await judge.stop(camera);
     await judge.recordingSaved('clip-2');
     expect(logs.saved, isEmpty);
@@ -251,7 +251,7 @@ void main() {
       ..selectLift(CompetitionLift.dip)
       ..setVoice(false);
     await judge.start(camera);
-    await feed(const Duration(milliseconds: 4600));
+    await feed(Duration(milliseconds: 4600 + (setupLead * 1000).round()));
     expect(voice.said, isEmpty);
     expect(ref.read(liveJudgeControllerProvider).lastCall?.text, 'Good lift!');
   });

@@ -56,7 +56,7 @@ class VarPanel extends ConsumerWidget {
             const SizedBox(height: AppSpacing.xs),
             if (!log.plan.isFree)
               Text(
-                'Planned: ${log.plan.summary}',
+                'Planned: ${log.plan.summaryFor(log.lift)}',
                 style: textTheme.bodySmall?.copyWith(
                   color: AppColors.textSecondary,
                 ),
